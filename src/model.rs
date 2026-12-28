@@ -1,0 +1,272 @@
+//! What is kept on disk: the person's settings, and what has already been reported.
+
+use crate::secret;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+pub fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub enum Kind {
+    Error,
+    Question,
+    Done,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Channel {
+    Telegram,
+    Discord,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Default)]
+pub enum DiscordMode {
+    /// Two-way: buttons and replies work.
+    #[default]
+    Bot,
+    /// One-way: a pasted webhook address, messages only.
+    Webhook,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(default)]
+pub struct Config {
+    #[serde(with = "secret::field")]
+    pub tg_token: String,
+    pub tg_chat: Option<i64>,
+    pub tg_user: Option<i64>,
+    pub tg_who: String,
+    pub dc_mode: DiscordMode,
+    #[serde(with = "secret::field")]
+    pub dc_webhook: String,
+    #[serde(with = "secret::field")]
+    pub dc_token: String,
+    pub dc_channel: Option<String>,
+    pub dc_user: Option<String>,
+    pub dc_who: String,
+    pub want_error: bool,
+    pub want_question: bool,
+    pub want_done: bool,
+    pub include_body: bool,
+    pub allow_followup: bool,
+    /// Permission requests may be decided from the paired chat.
+    pub allow_approve: bool,
+    pub muted: BTreeSet<String>,
+    pub cli_path: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            tg_token: String::new(),
+            tg_chat: None,
+            tg_user: None,
+            tg_who: String::new(),
+            dc_mode: DiscordMode::Bot,
+            dc_webhook: String::new(),
+            dc_token: String::new(),
+            dc_channel: None,
+            dc_user: None,
+            dc_who: String::new(),
+            want_error: true,
+            want_question: true,
+            want_done: true,
+            include_body: true,
+            allow_followup: false,
+            allow_approve: false,
+            muted: BTreeSet::new(),
+            cli_path: String::new(),
+        }
+    }
+}
+
+impl Config {
+    pub fn tg_ready(&self) -> bool {
+        !self.tg_token.is_empty() && self.tg_chat.is_some()
+    }
+    pub fn dc_ready(&self) -> bool {
+        match self.dc_mode {
+            DiscordMode::Webhook => !self.dc_webhook.is_empty(),
+            DiscordMode::Bot => !self.dc_token.is_empty() && self.dc_channel.is_some(),
+        }
+    }
+    pub fn wants(&self, kind: Kind) -> bool {
+        match kind {
+            Kind::Error => self.want_error,
+            Kind::Question => self.want_question,
+            Kind::Done => self.want_done,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Question {
+    pub id: String,
+    /// A permission request, which takes a yes or a no.
+    pub approval: bool,
+    pub choices: Vec<String>,
+    pub allow_text: bool,
+    /// Everything being asked is in the notice; nothing was cut off.
+    #[serde(default)]
+    pub whole: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, Default, PartialEq)]
+pub enum Delivery {
+    #[default]
+    Off,
+    Waiting {
+        tries: u32,
+        next_ms: i64,
+    },
+    Sent {
+        msg: String,
+    },
+    NeedsEdit {
+        msg: String,
+        tries: u32,
+        next_ms: i64,
+    },
+    Failed {
+        why: String,
+    },
+}
+
+impl Delivery {
+    pub fn fresh() -> Self {
+        Delivery::Waiting { tries: 0, next_ms: 0 }
+    }
+    pub fn msg(&self) -> Option<&str> {
+        match self {
+            Delivery::Sent { msg } | Delivery::NeedsEdit { msg, .. } => Some(msg),
+            _ => None,
+        }
+    }
+    pub fn request_edit(&mut self) {
+        if let Some(msg) = self.msg().map(str::to_owned) {
+            *self = Delivery::NeedsEdit { msg, tries: 0, next_ms: 0 };
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct Notice {
+    pub id: u64,
+    pub at_ms: i64,
+    pub kind: Kind,
+    pub folder: String,
+    pub project: String,
+    pub body: String,
+    #[serde(default)]
+    pub question: Option<Question>,
+    /// How the question ended, in words shown to the person.
+    #[serde(default)]
+    pub outcome: Option<String>,
+    #[serde(default)]
+    pub test: bool,
+    #[serde(default)]
+    pub tg: Delivery,
+    #[serde(default)]
+    pub dc: Delivery,
+}
+
+impl Notice {
+    pub fn delivery(&self, ch: Channel) -> &Delivery {
+        match ch {
+            Channel::Telegram => &self.tg,
+            Channel::Discord => &self.dc,
+        }
+    }
+    pub fn delivery_mut(&mut self, ch: Channel) -> &mut Delivery {
+        match ch {
+            Channel::Telegram => &mut self.tg,
+            Channel::Discord => &mut self.dc,
+        }
+    }
+    pub fn open_question(&self) -> Option<&Question> {
+        self.question.as_ref().filter(|_| self.outcome.is_none())
+    }
+    /// A question that can be answered from chat.
+    pub fn answerable(&self) -> bool {
+        self.open_question().is_some_and(|q| !q.approval)
+    }
+    /// A permission request that can be decided from chat: the person turned that on, and the
+    /// message shows them everything they'd be saying yes to.
+    pub fn approvable(&self, cfg: &Config) -> bool {
+        cfg.allow_approve && cfg.include_body && self.open_question().is_some_and(|q| q.approval && q.whole)
+    }
+}
+
+/// How far into one project's conversation we have already reported.
+#[derive(Clone, Serialize, Deserialize, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Seen {
+    pub total: usize,
+    pub status: String,
+    pub stamp: String,
+    /// A build has been seen going and its ending hasn't been reported yet.
+    pub open_run: bool,
+    /// Polls since the build was seen to end without an ending in its conversation.
+    pub ended_polls: u32,
+    pub asked: Vec<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, Default)]
+#[serde(default)]
+pub struct State {
+    pub started: bool,
+    pub projects: BTreeMap<String, Seen>,
+    pub notices: Vec<Notice>,
+    pub next_id: u64,
+    pub tg_offset: i64,
+}
+
+impl State {
+    pub fn trim(&mut self) {
+        if self.notices.len() > 200 {
+            let extra = self.notices.len() - 200;
+            self.notices.drain(..extra);
+        }
+    }
+}
+
+pub fn data_dir() -> PathBuf {
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+    };
+    base.unwrap_or_else(|| PathBuf::from(".")).join("bao-tin")
+}
+
+/// Reads a saved file. A damaged one is set aside, not overwritten.
+pub fn load<T: Default + for<'a> Deserialize<'a>>(path: &Path) -> T {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return T::default();
+    };
+    serde_json::from_str(&text).unwrap_or_else(|_| {
+        let _ = std::fs::rename(path, path.with_extension("damaged.json"));
+        T::default()
+    })
+}
+
+pub fn save<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(value)?)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::fs::rename(&tmp, path)
+}

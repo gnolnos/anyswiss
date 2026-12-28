@@ -1,0 +1,351 @@
+//! Wording: short Vietnamese messages out of what Craft Anything reports.
+
+use crate::model::{Config, Kind, Notice};
+
+pub fn clip(s: &str, max: usize) -> String {
+    let s = s.trim();
+    if s.chars().count() <= max {
+        return s.to_owned();
+    }
+    let cut: String = s.chars().take(max).collect();
+    // Prefer to stop at the end of a word.
+    let end = cut.rfind(char::is_whitespace).filter(|&i| i > cut.len() * 3 / 4).unwrap_or(cut.len());
+    format!("{}…", cut[..end].trim_end())
+}
+
+/// Markdown to plain words: `[a](b)` becomes `a (b)`, marks are dropped.
+pub fn plain(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(open) = rest.find('[') {
+        let after = &rest[open + 1..];
+        let link = after.find("](").and_then(|mid| {
+            let tail = &after[mid + 2..];
+            let end = tail.find(')')?;
+            (!after[..mid].contains(['[', '\n'])).then(|| (&after[..mid], &tail[..end], &tail[end + 1..]))
+        });
+        out.push_str(&rest[..open]);
+        match link {
+            Some((label, url, tail)) => {
+                out.push_str(label);
+                if url.starts_with("http") {
+                    out.push_str(&format!(" ({url})"));
+                }
+                rest = tail;
+            }
+            None => {
+                out.push('[');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    let lines: Vec<String> = out
+        .replace("**", "")
+        .replace('`', "")
+        .lines()
+        .map(|l| l.trim_start_matches('#').trim_end().to_owned())
+        .collect();
+    let mut text = lines.join("\n");
+    while text.contains("\n\n\n") {
+        text = text.replace("\n\n\n", "\n\n");
+    }
+    text.trim().to_owned()
+}
+
+pub fn friendly_error(message: &str, remedy: Option<&str>) -> String {
+    if let Some(at) = message.find("hit your ") {
+        let rest = &message[at + 9..];
+        if let Some(end) = rest.find("limit") {
+            let which = rest[..end].trim().replace("5-hour", "5 giờ").replace("weekly", "tuần");
+            let mut s = format!("Hết lượt dùng AI (giới hạn {which}), nên việc dừng lại.");
+            if let Some(r) = rest.find("resets ") {
+                let when = rest[r + 7..].split(['(', '.', '\n']).next().unwrap_or("").trim();
+                if !when.is_empty() {
+                    s += &format!(" Có lại lượt lúc {when}.");
+                }
+            }
+            return s;
+        }
+    }
+    let mut s = clip(&plain(message), 400);
+    if let Some(r) = remedy {
+        // The raw tail of a program's output helps nobody on a phone.
+        if !r.contains("printed last") && !r.trim().is_empty() {
+            s += &format!("\n\n{}", clip(&plain(r), 250));
+        }
+    }
+    s
+}
+
+/// What the builder wants permission for, with the request itself. The second half says whether
+/// all of it is there: a request that was cut short must not be allowed from a phone.
+pub fn approval(action: &str, title: &str, detail: &str) -> (String, bool) {
+    let what = match action.replace('-', "_").as_str() {
+        "publish" => "đưa mã lên mạng hoặc phát hành",
+        "system" => "thay đổi hệ thống hoặc hồ sơ của Craft Anything",
+        "delete_outside" => "xoá thứ gì đó ngoài dự án",
+        "edit_outside" | "outside_files" => "sửa file ngoài dự án",
+        "web" => "đọc trang web",
+        "commands" => "chạy một lệnh lạ",
+        _ => "làm một việc cần bạn cho phép",
+    };
+    let mut asked = visible(title).trim().to_owned();
+    let more = visible(detail);
+    if !more.trim().is_empty() && more.trim() != asked {
+        asked += &format!("\n{}", more.trim());
+    }
+    let asked = redact(asked.trim());
+    let shown = clip(&asked, 2500);
+    (format!("AI xin phép {what}:\n\n{shown}"), !asked.is_empty() && shown == asked)
+}
+
+/// Without characters that hide or reorder what is written.
+fn visible(s: &str) -> String {
+    let odd = |c: char| matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}');
+    s.chars().filter(|&c| (!c.is_control() || c == '\n' || c == '\t') && !odd(c)).collect()
+}
+
+fn secret_name(s: &str) -> bool {
+    const NAMES: [&str; 10] = ["token", "secret", "passw", "pwd", "apikey", "api_key", "access_key", "private_key", "credential", "authorization"];
+    let s = s.to_lowercase().replace('-', "_");
+    NAMES.iter().any(|k| s.contains(k))
+}
+
+fn looks_secret(piece: &str) -> bool {
+    const STARTS: [&str; 12] = ["ghp_", "gho_", "ghs_", "ghu_", "github_pat_", "glpat-", "sk-", "xox", "AKIA", "AIza", "npm_", "hf_"];
+    let digits = piece.bytes().any(|b| b.is_ascii_digit());
+    let letters = piece.bytes().any(|b| b.is_ascii_alphabetic());
+    (piece.len() >= 16 && STARTS.iter().any(|p| piece.starts_with(p))) || (piece.len() >= 32 && digits && letters)
+}
+
+enum Hide {
+    No,
+    Next,
+    Until(char),
+}
+
+/// After a hidden value: a quote it opened keeps hiding until the quote closes.
+fn after(value: &str) -> Hide {
+    match value.chars().next() {
+        Some(q @ ('"' | '\'')) if !value[1..].contains(q) => Hide::Until(q),
+        _ => Hide::No,
+    }
+}
+
+/// Hides keys and passwords in text on its way to a chat. It goes by common shapes, so it can miss
+/// an unusual one; the "with content" switch leaves everything out.
+pub fn redact(s: &str) -> String {
+    const DOTS: &str = "•••";
+    let mut out = String::with_capacity(s.len());
+    let mut hide = Hide::No;
+    for chunk in s.split_inclusive(char::is_whitespace) {
+        let word = chunk.trim_end();
+        let gap = &chunk[word.len()..];
+        if word.is_empty() {
+            out.push_str(gap);
+            continue;
+        }
+        let bare = word.trim_matches(['"', '\'', '`']);
+        let lower = bare.to_lowercase();
+        match hide {
+            Hide::Until(q) => {
+                if word.contains(q) {
+                    hide = Hide::No;
+                    out.push_str(gap);
+                }
+                continue;
+            }
+            Hide::Next if !matches!(lower.as_str(), "bearer" | "basic" | "token" | "=") => {
+                hide = after(word);
+                out.push_str(DOTS);
+                if !matches!(hide, Hide::Until(_)) {
+                    out.push_str(gap);
+                }
+                continue;
+            }
+            _ => {}
+        }
+        // `NAME=value`, also inside an address: `?token=value`.
+        let named = word.match_indices('=').map(|(i, _)| i).find(|&i| {
+            let name = word[..i].rsplit(['?', '&', ';', ',', '"', '\'', '=']).next().unwrap_or("");
+            secret_name(name)
+        });
+        if let Some(i) = named {
+            let value = &word[i + 1..];
+            out.push_str(&word[..=i]);
+            if value.is_empty() {
+                hide = Hide::Next;
+            } else {
+                hide = after(value);
+                out.push_str(DOTS);
+            }
+            if !matches!(hide, Hide::Until(_)) {
+                out.push_str(gap);
+            }
+            continue;
+        }
+        let header = lower.strip_suffix(':').is_some_and(|n| n == "authorization" || (n.contains(['-', '_']) && secret_name(n)));
+        if header || lower == "bearer" || (bare.starts_with('-') && secret_name(bare)) {
+            hide = Hide::Next;
+        }
+        // `https://name:password@host`
+        let mut word = word.to_owned();
+        if let Some(at) = word.find("://") {
+            let rest = &word[at + 3..];
+            let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            if let Some(user) = rest[..host_end].rfind('@') {
+                word = format!("{}{DOTS}{}", &word[..at + 3], &rest[user..]);
+            }
+        }
+        let mut piece = String::new();
+        for c in word.chars().map(Some).chain([None]) {
+            match c {
+                Some(c) if c.is_ascii_alphanumeric() || c == '_' || c == '-' => piece.push(c),
+                other => {
+                    out.push_str(if looks_secret(&piece) { DOTS } else { &piece });
+                    piece.clear();
+                    out.extend(other);
+                }
+            }
+        }
+        out.push_str(gap);
+    }
+    out
+}
+
+/// Splits a long reply, at line ends where it can, so that no part is over `max` letters.
+pub fn parts(s: &str, max: usize) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let mut now = String::new();
+    for line in s.lines() {
+        if now.chars().count() + 1 + line.chars().count() > max && !now.is_empty() {
+            out.push(std::mem::take(&mut now));
+        } else if !now.is_empty() {
+            now.push('\n');
+        }
+        let mut letters: Vec<char> = line.chars().collect();
+        while letters.len() > max {
+            // Between words, if there's a gap near the end.
+            let at = letters[..max].iter().rposition(|c| c.is_whitespace()).filter(|&i| i > max / 2).map_or(max, |i| i + 1);
+            let rest = letters.split_off(at);
+            out.push(letters.iter().collect());
+            letters = rest;
+        }
+        now.extend(&letters);
+    }
+    out.push(now);
+    out.retain(|p| !p.trim().is_empty());
+    out
+}
+
+pub fn heading(n: &Notice) -> (&'static str, String) {
+    if n.test {
+        return ("🔔", "Tin thử từ AnySwiss".into());
+    }
+    match (n.kind, &n.question) {
+        (Kind::Done, _) => ("✅", format!("Xong: {}", n.project)),
+        (Kind::Error, _) => ("⛔", format!("Lỗi: {}", n.project)),
+        (Kind::Question, Some(q)) if q.approval => ("🔐", format!("Chờ cho phép: {}", n.project)),
+        (Kind::Question, _) => ("❓", format!("Cần bạn trả lời: {}", n.project)),
+    }
+}
+
+/// Both services stop at about 4000 letters a message; this leaves space for the rest of one.
+pub const ROOM: usize = 3500;
+
+/// The text under the heading, with numbered choices, how to answer, and how it ended. `room`:
+/// how many letters the body and the choices may take.
+pub fn details(n: &Notice, cfg: &Config, two_way: bool, room: usize) -> String {
+    let choices = match &n.question {
+        Some(q) if cfg.include_body => {
+            let list: Vec<String> = q.choices.iter().enumerate().map(|(i, c)| format!("{}. {}", i + 1, clip(c, 200))).collect();
+            list.join("\n")
+        }
+        _ => String::new(),
+    };
+    let mut parts: Vec<String> = Vec::new();
+    if cfg.include_body || n.test {
+        let body = clip(&n.body, room.saturating_sub(choices.chars().count()).max(400));
+        let cut = body != n.body.trim() && n.open_question().is_some();
+        parts.push(if cut { format!("{body}\n(Gửi /questions để đọc hết.)") } else { body });
+    }
+    parts.push(choices);
+    let id = n.id;
+    if let Some(o) = &n.outcome {
+        parts.push(format!("➜ {o}"));
+    } else if let Some(q) = &n.question {
+        parts.push(match (two_way, q.approval) {
+            (false, _) => "Mở Craft Anything hoặc AnySwiss trên máy để trả lời.".into(),
+            (true, true) if n.approvable(cfg) => format!("Bấm một nút, hoặc gửi /allow {id} để cho phép lần này, /deny {id} để không cho."),
+            (true, true) => "Quyết định trong Craft Anything trên máy tính.".into(),
+            (true, false) if q.choices.is_empty() => format!("Trả lời tin này, hoặc gửi /answer {id} rồi tới câu trả lời."),
+            (true, false) if q.allow_text => format!("Bấm một nút, trả lời tin này, hoặc gửi /answer {id} rồi tới số hoặc lời của bạn."),
+            (true, false) => format!("Bấm một nút, hoặc gửi /answer {id} rồi tới số lựa chọn."),
+        });
+    } else if cfg.allow_followup && two_way && !n.test {
+        parts.push(format!("Trả lời tin này, hoặc gửi /followup {id} rồi tới việc cần làm tiếp."));
+    }
+    parts.retain(|p| !p.is_empty());
+    parts.join("\n\n")
+}
+
+pub fn html(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn markdown_goes_away() {
+        assert_eq!(plain("## Xong\nMở [trang](https://a.b/c) **ngay** `x` [chú ý]"), " Xong\nMở trang (https://a.b/c) ngay x [chú ý]".trim());
+        assert_eq!(plain("[a [b](http://c)"), "[a b (http://c)");
+    }
+
+    #[test]
+    fn clipping_counts_letters_not_bytes() {
+        assert_eq!(clip("đường đi", 20), "đường đi");
+        assert!(clip(&"ộ".repeat(50), 10).chars().count() <= 11);
+    }
+
+    #[test]
+    fn program_output_is_left_out() {
+        let t = friendly_error("Hermes Agent stopped with exit code 2: abc", Some("What Hermes Agent printed last:\nrác"));
+        assert_eq!(t, "Hermes Agent stopped with exit code 2: abc");
+    }
+
+    #[test]
+    fn keys_are_hidden_and_the_rest_stays() {
+        for (from, to) in [
+            ("fetch https://lan:abc123@host.test/a/b main", "fetch https://•••@host.test/a/b main"),
+            ("API_TOKEN=abc deploy", "API_TOKEN=••• deploy"),
+            ("PASSWORD=\"hai ba bon\" chay", "PASSWORD=••• chay"),
+            ("deploy --token abc123 --prod", "deploy --token ••• --prod"),
+            ("curl -H \"Authorization: Bearer abc.def\" https://a.b/c?x=1&token=zzz", "curl -H \"Authorization: Bearer ••• https://a.b/c?x=1&token=•••"),
+            ("login ghp_abcdefghij0123456789", "login •••"),
+            ("Dùng token hay mật khẩu: cái nào?", "Dùng token hay mật khẩu: cái nào?"),
+            ("mở D:\\work\\du-an\\ảnh.png --force", "mở D:\\work\\du-an\\ảnh.png --force"),
+        ] {
+            assert_eq!(redact(from), to, "{from}");
+        }
+    }
+
+    #[test]
+    fn long_replies_are_split_without_losing_anything() {
+        let s = format!("{}\n\n{}\ncuối", "a".repeat(25), "ộ".repeat(7));
+        let p = parts(&s, 10);
+        assert!(p.iter().all(|x| x.chars().count() <= 10), "{p:?}");
+        assert_eq!(p.concat().replace('\n', ""), s.replace('\n', ""));
+        assert_eq!(parts("một\nhai", 100), ["một\nhai"]);
+    }
+
+    #[test]
+    fn a_request_that_was_cut_says_so() {
+        assert!(approval("publish", "Run a command: `deploy`", "").1);
+        assert!(!approval("publish", &"xoá x && ".repeat(500), "").1);
+        assert!(!approval("publish", "", "").1);
+        assert_eq!(visible("a\u{202E}b\u{200B}c"), "abc");
+    }
+}

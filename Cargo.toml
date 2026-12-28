@@ -1,0 +1,32 @@
+[package]
+name = "anyswiss"
+version = "0.3.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "AnySwiss: chuyển lỗi, câu hỏi và tin đã xong của Craft Anything lên Telegram hoặc Discord"
+
+[lib]
+name = "bao_tin"
+path = "src/lib.rs"
+
+[[bin]]
+name = "AnySwiss"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.23.1"
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "wayland", "x11"] }
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tungstenite = { version = "0.30.0", features = ["native-tls"] }
+ureq = { version = "3", default-features = false, features = ["native-tls", "json"] }
+webbrowser = "1.2.9"
+
+[target."cfg(windows)".dependencies]
+tray-icon = "0.29.0"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory"] }
+
+[target."cfg(windows)".dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }

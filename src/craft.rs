@@ -1,0 +1,306 @@
+//! Talks to Craft Anything through its own command line. Nothing here reads or writes its files.
+
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Project {
+    pub folder: String,
+    pub name: String,
+    pub status: String,
+    pub status_label: String,
+    pub note: String,
+    pub updated_ms: i64,
+    pub waiting: i64,
+}
+
+impl Project {
+    pub fn stamp(&self) -> String {
+        format!("{}|{}|{}|{}", self.status, self.updated_ms, self.waiting, self.note)
+    }
+    pub fn active(&self) -> bool {
+        is_active(&self.status) || (self.status == "needs_you" && self.waiting > 0)
+    }
+    pub fn label(&self) -> String {
+        match self.status.as_str() {
+            "building" => "Đang dựng".into(),
+            "ready" => "Sẵn sàng".into(),
+            "new" => "Chưa bắt đầu".into(),
+            "inspecting" => "Đang xem xét".into(),
+            "needs_you" => "Đang chờ bạn".into(),
+            "paused" | "stopped" => "Tạm dừng".into(),
+            "queued" => "Đang xếp hàng".into(),
+            "studying" => "Đang tìm hiểu".into(),
+            "checking" => "Đang kiểm tra".into(),
+            "failed" | "error" => "Gặp lỗi".into(),
+            _ => self.status_label.clone(),
+        }
+    }
+}
+
+/// Only these mean work is going on. A status this app doesn't know counts as over, so an unknown
+/// word can't leave a project looking busy for ever.
+pub fn is_active(status: &str) -> bool {
+    matches!(status, "building" | "inspecting" |"queued" | "studying" | "checking" | "starting" | "running" | "refining" | "waiting")
+}
+
+/// Part of one project's conversation, from item `offset` on.
+#[derive(Clone, Debug, Default)]
+pub struct Page {
+    pub status: String,
+    pub note: String,
+    pub questions: Vec<Value>,
+    pub items: Vec<Value>,
+    pub offset: usize,
+    pub total: usize,
+}
+
+pub enum Answer {
+    Choice(String),
+    Text(String),
+    /// Yes or no to a permission request, this once.
+    Allow(bool),
+}
+
+pub trait Craft: Send + Sync {
+    fn projects(&self) -> Result<Vec<Project>, String>;
+    /// The conversation from `from` to its end.
+    fn page(&self, folder: &str, from: usize) -> Result<Page, String>;
+    fn answer(&self, folder: &str, id: &str, answer: &Answer) -> Result<(), String>;
+    /// Whether the builder's questions reach the person: "ask" or "decide".
+    fn question_mode(&self, folder: &str) -> Result<String, String>;
+    fn set_question_mode(&self, folder: &str, mode: &str) -> Result<(), String>;
+    /// Starts a follow-up (or resumes, without a text) and returns when that run is over.
+    fn follow_up(&self, folder: &str, text: Option<&str>) -> Result<(), String>;
+    /// The person pointed at another place for Craft Anything (empty: look for it).
+    fn moved(&self, _chosen: &str) {}
+    /// Whether AnySwiss is one of Craft Anything's plugins.
+    fn plugin_on(&self) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn set_plugin(&self, _on: bool, _program: &Path) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+const PLUGIN: &str = "anyswiss";
+
+pub struct Cli {
+    pub path: std::sync::Mutex<PathBuf>,
+    pub log: PathBuf,
+}
+
+pub fn find_cli(chosen: &str) -> PathBuf {
+    if !chosen.trim().is_empty() {
+        return PathBuf::from(chosen.trim().trim_matches('"'));
+    }
+    let name = if cfg!(windows) { "craft-anything-cli.exe" } else { "craft-anything-cli" };
+    let mut places: Vec<PathBuf> = Vec::new();
+    for var in ["ProgramFiles", "ProgramW6432"] {
+        if let Some(p) = std::env::var_os(var) {
+            places.push(Path::new(&p).join("Craft Anything").join(name));
+        }
+    }
+    if let Some(p) = std::env::var_os("LOCALAPPDATA") {
+        places.push(Path::new(&p).join("Programs").join("Craft Anything").join(name));
+    }
+    if cfg!(target_os = "macos") {
+        places.push(Path::new("/Applications/Craft Anything.app/Contents/MacOS").join(name));
+    }
+    if let Some(paths) = std::env::var_os("PATH") {
+        places.extend(std::env::split_paths(&paths).filter(|d| d.is_absolute()).map(|d| d.join(name)));
+    }
+    places.into_iter().find(|p| p.is_file()).unwrap_or_else(|| PathBuf::from(name))
+}
+
+fn quiet(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // no console window
+    }
+    cmd
+}
+
+impl Cli {
+    pub fn new(chosen: &str, log: PathBuf) -> Self {
+        Self { path: std::sync::Mutex::new(find_cli(chosen)), log }
+    }
+
+    fn program(&self) -> Result<PathBuf, String> {
+        let p = self.path.lock().unwrap().clone();
+        if p.is_absolute() && p.is_file() {
+            Ok(p)
+        } else {
+            Err("Không tìm thấy Craft Anything trên máy này.".into())
+        }
+    }
+
+    fn call(&self, tool: &str, args: Value) -> Result<Value, String> {
+        self.call_with(tool, &[], args)
+    }
+
+    fn call_with(&self, tool: &str, flags: &[&str], args: Value) -> Result<Value, String> {
+        let mut child = quiet(Command::new(self.program()?).arg(tool).args(flags).args(["--json", &args.to_string()]))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| "Không mở được Craft Anything.".to_string())?;
+        // Read on another thread so a stuck program can be ended after a while.
+        let mut out = child.stdout.take().unwrap();
+        let reader = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut out, &mut buf);
+            buf
+        });
+        let start = Instant::now();
+        while !reader.is_finished() {
+            if start.elapsed() > Duration::from_secs(30) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("Craft Anything không trả lời.".into());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = child.wait();
+        let v: Value = serde_json::from_slice(&reader.join().unwrap_or_default())
+            .map_err(|_| "Craft Anything trả về nội dung lạ.".to_string())?;
+        if let Some(e) = v.get("error") {
+            return Err(e["message"].as_str().unwrap_or("Craft Anything báo lỗi.").to_owned());
+        }
+        Ok(v["result"].clone())
+    }
+}
+
+fn s(v: &Value, key: &str) -> String {
+    v[key].as_str().unwrap_or_default().to_owned()
+}
+
+pub fn parse_project(v: &Value) -> Option<Project> {
+    let folder = v["folder"].as_str()?.to_owned();
+    let mut name = s(v, "name");
+    if name.is_empty() {
+        name = folder.rsplit(['\\', '/']).next().unwrap_or(&folder).to_owned();
+    }
+    Some(Project {
+        name,
+        status: s(v, "status"),
+        status_label: s(v, "status_label"),
+        note: s(v, "note"),
+        updated_ms: v["updated_ms"].as_i64().unwrap_or(0),
+        waiting: v["waiting"].as_i64().unwrap_or(0),
+        folder,
+    })
+}
+
+pub fn parse_page(v: &Value) -> Page {
+    let conv = &v["conversation"];
+    Page {
+        status: s(v, "status"),
+        note: s(v, "note"),
+        questions: v["questions"].as_array().cloned().unwrap_or_default(),
+        items: conv["items"].as_array().cloned().unwrap_or_default(),
+        offset: conv["offset"].as_u64().unwrap_or(0) as usize,
+        total: conv["total"].as_u64().unwrap_or(0) as usize,
+    }
+}
+
+impl Craft for Cli {
+    fn moved(&self, chosen: &str) {
+        *self.path.lock().unwrap() = find_cli(chosen);
+    }
+
+    fn plugin_on(&self) -> Result<bool, String> {
+        let v = self.call("plugins-list", json!({}))?;
+        Ok(v["plugins"].as_array().into_iter().flatten().any(|p| p["id"] == PLUGIN))
+    }
+
+    fn set_plugin(&self, on: bool, program: &Path) -> Result<(), String> {
+        if !on {
+            return self.call("plugins-remove", json!({"id": PLUGIN})).map(|_| ());
+        }
+        let command = program.to_str().ok_or("Đường dẫn của AnySwiss có ký tự lạ.")?;
+        self.call("plugins-add", json!({"id": PLUGIN, "name": "AnySwiss", "command": command, "args": ["--mcp"], "replace": true}))?;
+        // Starts AnySwiss once so Craft Anything can read its tools; the person just asked for it.
+        self.call_with("plugins-refresh", &["--allow-run"], json!({"id": PLUGIN})).map(|_| ())
+    }
+
+    fn projects(&self) -> Result<Vec<Project>, String> {
+        let v = self.call("project-list", json!({}))?;
+        let list = v["projects"].as_array().ok_or("Craft Anything không trả về danh sách dự án.")?;
+        Ok(list.iter().filter_map(parse_project).collect())
+    }
+
+    fn page(&self, folder: &str, from: usize) -> Result<Page, String> {
+        let ask = |offset: usize| {
+            self.call("project-show", json!({"project": folder, "limit": 200, "offset": offset}))
+                .map(|v| parse_page(&v))
+        };
+        let mut page = ask(from)?;
+        while !page.items.is_empty() && page.offset + page.items.len() < page.total {
+            let more = ask(page.offset + page.items.len())?;
+            if more.items.is_empty() {
+                break;
+            }
+            page.items.extend(more.items);
+            page.total = more.total;
+            page.status = more.status;
+            page.note = more.note;
+            page.questions = more.questions;
+        }
+        Ok(page)
+    }
+
+    fn answer(&self, folder: &str, id: &str, answer: &Answer) -> Result<(), String> {
+        let mut args = json!({"project": folder, "id": id});
+        match answer {
+            Answer::Choice(c) => args["choice"] = json!(c),
+            Answer::Text(t) => args["text"] = json!(t),
+            Answer::Allow(yes) => args["allow"] = json!(yes),
+        }
+        self.call("project-inbox-answer", args).map(|_| ())
+    }
+
+    fn question_mode(&self, folder: &str) -> Result<String, String> {
+        self.call("project-questions-set", json!({"project": folder})).map(|v| s(&v, "questions"))
+    }
+
+    fn set_question_mode(&self, folder: &str, mode: &str) -> Result<(), String> {
+        self.call("project-questions-set", json!({"project": folder, "mode": mode})).map(|_| ())
+    }
+
+    fn follow_up(&self, folder: &str, text: Option<&str>) -> Result<(), String> {
+        let fail = |_| "Không mở được Craft Anything.".to_string();
+        let log = std::fs::File::create(&self.log).map_err(fail)?;
+        let mut cmd = Command::new(self.program()?);
+        cmd.args(["rebuild", "--continue-in", folder]);
+        if text.is_none() {
+            cmd.arg("--resume");
+        }
+        // Everything after `--` is content, so a message can never be read as an option.
+        cmd.args(["--", "-", text.unwrap_or("Làm tiếp")]);
+        // Output goes to a file rather than a pipe: the build carries on if this app is closed.
+        let status = quiet(&mut cmd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(log)
+            .spawn()
+            .map_err(fail)?
+            .wait()
+            .map_err(fail)?;
+        if status.success() {
+            return Ok(());
+        }
+        let text = std::fs::read(&self.log).unwrap_or_default();
+        let text = String::from_utf8_lossy(&text);
+        let last = text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("");
+        let said = serde_json::from_str::<Value>(last)
+            .ok()
+            .and_then(|v| v["error"]["message"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| last.trim().to_owned());
+        Err(if said.is_empty() { "Craft Anything dừng mà không nói lý do.".into() } else { said })
+    }
+}
