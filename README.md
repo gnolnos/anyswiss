@@ -16,6 +16,9 @@ work is done. Steps, commands and chatter are left out.
   | `/ask` | Choose which projects stop to ask instead of deciding themselves |
   | `/followup 15 Make it green` | Hands over more work (off by default, always asks first) |
 
+- **A question that stops being listed isn't called answered.** Craft Anything also hides a question
+  whose file can't be read at that moment, so the chat says it is no longer listed and keeps the
+  buttons, instead of claiming it was dealt with.
 - **Permission requests** are shown with what is being asked. Unless you turn it on, they are decided
   in Craft Anything itself; a request too long to show in full can never be allowed from the chat.
 - **Safe by default**: only the paired person, in the paired chat, can control it. Bot keys are locked

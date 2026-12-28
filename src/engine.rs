@@ -435,7 +435,7 @@ impl Engine {
         let (folder, qid) = {
             let mut c = self.lock();
             let n = c.state.notices.iter().find(|n| n.id == id).ok_or("Tin này đã quá cũ.")?;
-            let Some(q) = n.open_question() else {
+            let Some(q) = n.retryable() else {
                 return Err("Câu này đã được trả lời rồi.".into());
             };
             if q.approval != matches!(answer, Answer::Allow(_)) {
@@ -853,7 +853,9 @@ impl Core {
         }
     }
 
-    /// Questions no longer waiting were dealt with in Craft Anything itself.
+    /// A question that left Craft Anything's waiting list. That isn't proof it ended — an
+    /// unreadable request file hides one too — so the notice says only that it stopped being
+    /// listed, and stays answerable in case it comes back.
     fn close_questions(&mut self, folder: &str, waiting: &[String]) -> bool {
         let gone: Vec<u64> = self
             .state
@@ -864,7 +866,7 @@ impl Core {
             .map(|n| n.id)
             .collect();
         for id in &gone {
-            self.settle(*id, "Đã xử lý trong Craft Anything.".into());
+            self.settle(*id, Notice::GONE.into());
         }
         !gone.is_empty()
     }

@@ -174,6 +174,11 @@ pub struct Notice {
 }
 
 impl Notice {
+    /// Shown while a question stopped appearing in Craft Anything's waiting list, which is not
+    /// proof that it ended: an unreadable request file hides it too.
+    pub const GONE: &'static str =
+        "Không còn trong danh sách chờ của Craft Anything (có thể đã được trả lời, thu hồi, hoặc tệp câu hỏi chưa đọc được).";
+
     pub fn delivery(&self, ch: Channel) -> &Delivery {
         match ch {
             Channel::Telegram => &self.tg,
@@ -189,12 +194,19 @@ impl Notice {
     pub fn open_question(&self) -> Option<&Question> {
         self.question.as_ref().filter(|_| self.outcome.is_none())
     }
+    /// A question the person may still answer: it waits, or it left the waiting list and could
+    /// come back. Craft Anything itself explains a request that really ended.
+    pub fn retryable(&self) -> Option<&Question> {
+        self.question.as_ref().filter(|_| self.outcome.as_deref().is_none_or(|o| o == Self::GONE))
+    }
     /// A question that can be answered from chat.
     pub fn answerable(&self) -> bool {
         self.open_question().is_some_and(|q| !q.approval)
     }
     /// A permission request that can be decided from chat: the person turned that on, and the
-    /// message shows them everything they'd be saying yes to.
+    /// message shows them everything they'd be saying yes to. A request that left the waiting
+    /// list is never decided here: permission for something that may already be over is not
+    /// something to grant from a chat.
     pub fn approvable(&self, cfg: &Config) -> bool {
         cfg.allow_approve && cfg.include_body && self.open_question().is_some_and(|q| q.approval && q.whole)
     }

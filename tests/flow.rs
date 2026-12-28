@@ -233,7 +233,13 @@ fn telegram_both_ways() {
     craft.0.lock().unwrap().questions.push(question("q3"));
     until("third question", || e.lock().state.notices.iter().any(|n| n.answerable() && n.tg.msg().is_some()));
     craft.0.lock().unwrap().questions.clear();
-    until("closed elsewhere", || found(&log, "editMessageText", "Đã xử lý trong Craft Anything").is_some());
+    until("closed elsewhere", || found(&log, "editMessageText", "Không còn trong danh sách chờ").is_some());
+    assert!(!e
+        .lock()
+        .state
+        .notices
+        .iter()
+        .any(|n| n.outcome.as_deref().is_some_and(|o| o.contains("danh sách chờ")) && n.answerable()));
 
     // Slash commands: the menu is offered to this chat only, and each question has a number.
     until("menu offered", || found(&log, "setMyCommands", "\"questions\"").is_some_and(|m| m["scope"]["chat_id"] == 7));

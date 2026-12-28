@@ -1,5 +1,6 @@
 //! Talks to Craft Anything through its own command line. Nothing here reads or writes its files.
 
+use crate::text;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -146,7 +147,7 @@ impl Cli {
         let mut child = quiet(Command::new(self.program()?).arg(tool).args(flags).args(["--json", &args.to_string()]))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|_| "Không mở được Craft Anything.".to_string())?;
         // Read on another thread so a stuck program can be ended after a while.
@@ -154,6 +155,14 @@ impl Cli {
         let reader = std::thread::spawn(move || {
             let mut buf = Vec::new();
             let _ = std::io::Read::read_to_end(&mut out, &mut buf);
+            buf
+        });
+        // A usage error answers on stderr only, with nothing on stdout (exit code 2), so the
+        // message the person needs is here, not in the JSON.
+        let mut err = child.stderr.take().unwrap();
+        let err_reader = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut err, &mut buf);
             buf
         });
         let start = Instant::now();
@@ -165,14 +174,36 @@ impl Cli {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        let _ = child.wait();
-        let v: Value = serde_json::from_slice(&reader.join().unwrap_or_default())
-            .map_err(|_| "Craft Anything trả về nội dung lạ.".to_string())?;
+        let status = child.wait();
+        let stderr = String::from_utf8_lossy(&err_reader.join().unwrap_or_default()).trim().to_owned();
+        let bytes = reader.join().unwrap_or_default();
+        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
+            return Err(said_on_stderr(&stderr, status.ok().and_then(|s| s.code())));
+        };
         if let Some(e) = v.get("error") {
             return Err(e["message"].as_str().unwrap_or("Craft Anything báo lỗi.").to_owned());
         }
         Ok(v["result"].clone())
     }
+}
+
+/// What to tell the person when Craft Anything wrote no JSON: its own line from stderr, which is
+/// where a usage error (an option it doesn't know, a malformed `--json`) ends up.
+fn said_on_stderr(stderr: &str, code: Option<i32>) -> String {
+    let line = stderr
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or_default()
+        .trim_start_matches("error:")
+        .trim();
+    if line.is_empty() {
+        return match code {
+            Some(c) => format!("Craft Anything dừng mà không nói lý do (mã {c})."),
+            None => "Craft Anything trả về nội dung lạ.".into(),
+        };
+    }
+    format!("Craft Anything báo lỗi: {}", text::clip(line, 300))
 }
 
 fn s(v: &Value, key: &str) -> String {

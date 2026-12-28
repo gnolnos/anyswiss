@@ -21,3 +21,10 @@ had to work out from the source, which is what this section records.
 run against Craft Anything 0.7.0 on Windows. Answering was tested against a stand-in only; the fields
 of a waiting question and the approval rule were read in the source. `cargo xtask ci` was not run:
 the change is one Markdown file. macOS and Linux were not tried.
+
+After review, the claims were rechecked in the source and in a run: the exit code and stderr line
+of a usage error (`apps/craft-anything-cli/src/lib.rs`, and `project-list --nope` answering
+`error: project-list has no option --nope` with exit code 2), the 200-item page and its cursor
+(`crates/engine/src/tools/project_tools.rs`), an item that grows while `total` stays the same
+(`crates/ai/src/rebuild/feed.rs`), and a question hidden by an unreadable file
+(`crates/engine/src/inbox.rs`).
