@@ -1,8 +1,3 @@
-**Branch:** `docs/companion-programs`
-**Title:** Explain how a companion program follows builds and answers questions
-
----
-
 People can now read, in one place, how to connect their own notifier or dashboard to Craft Anything
 without touching a project's files.
 
@@ -16,10 +11,13 @@ outside": the five calls, how to page through a conversation, the fields of a wa
 three rules (only the person decides an approval, notice when a question is gone, hide passwords
 before text leaves the computer). No code changes.
 
-**Checked.** Written while building a small companion that uses these calls against Craft Anything
-0.7.0 on Windows. Listing projects, reading conversations page by page and reading the question mode
-were run against the real app. Answering was tested against a stand-in only; the fields of a waiting
-question and the approval rule were read in the source. `cargo xtask ci` was not run: the change is
-one Markdown file. macOS and Linux were not tried.
+**Why now.** I built a small companion that does exactly this — AnySwiss
+(https://github.com/gnolnos/anyswiss): it sends a Telegram or Discord message only when a build
+failed, the builder asks something, or the work is done, and takes the answer back from chat. It uses
+only the CLI, so it needs no change in Craft Anything. Writing it, the calls above were the part I
+had to work out from the source, which is what this section records.
 
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
+**Checked.** Listing projects, reading conversations page by page and reading the question mode were
+run against Craft Anything 0.7.0 on Windows. Answering was tested against a stand-in only; the fields
+of a waiting question and the approval rule were read in the source. `cargo xtask ci` was not run:
+the change is one Markdown file. macOS and Linux were not tried.

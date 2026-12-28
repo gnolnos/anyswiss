@@ -7,7 +7,7 @@
 Leave a build running, walk away, and still hear about the three things that matter: it failed, it
 has a question, or it's done. And answer the question from the phone, without a remote desktop.
 
-I made a small companion that does this, called AnySwiss: [link to the repository]. It runs in the
+I made a small companion that does this, called AnySwiss: https://github.com/gnolnos/anyswiss. It runs in the
 background, sends each question in full with its choices as buttons, and takes the answer from a
 button, a reply, or a slash command such as `/answer 12 Blue`. It only uses `craft-anything-cli`, so
 it needs no change in Craft Anything. It can also be added as a plugin, so a builder can send the
