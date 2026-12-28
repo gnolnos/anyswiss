@@ -28,4 +28,6 @@ work is done. Steps, commands and chatter are left out.
 
 Built with Rust and egui: `cargo build`. The window is in Vietnamese. Tested on Windows only.
 
+Repository: https://github.com/gnolnos/anyswiss
+
 Licensed under MIT or Apache-2.0, at your option. An independent project, not part of Craft Anything.
