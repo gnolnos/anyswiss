@@ -66,6 +66,9 @@ pub struct Config {
     /// Permission requests may be decided from the paired chat.
     pub allow_approve: bool,
     pub muted: BTreeSet<String>,
+    /// Shapes of errors the person asked not to hear again (see `text::shape`).
+    #[serde(default)]
+    pub quiet: BTreeSet<String>,
     pub cli_path: String,
 }
 
@@ -90,6 +93,7 @@ impl Default for Config {
             allow_followup: false,
             allow_approve: false,
             muted: BTreeSet::new(),
+            quiet: BTreeSet::new(),
             cli_path: String::new(),
         }
     }
@@ -110,6 +114,10 @@ impl Config {
             Channel::Telegram => self.tg_ready(),
             Channel::Discord => self.dc_ready(),
         }
+    }
+    /// Did the person ask not to hear this error again? Same words, other numbers, same error.
+    pub fn quieted(&self, body: &str) -> bool {
+        !self.quiet.is_empty() && self.quiet.contains(&crate::text::shape(body))
     }
     pub fn wants(&self, kind: Kind) -> bool {
         match kind {
@@ -196,6 +204,18 @@ pub struct Notice {
     /// them all, instead of several identical ones.
     #[serde(default)]
     pub also: Vec<String>,
+    /// Other projects that finished in the same few minutes, each with the one line it said.
+    /// One message tells them all, instead of several arriving at once.
+    #[serde(default)]
+    pub finished: Vec<Twin>,
+}
+
+/// A project that finished along with the one a message is about.
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct Twin {
+    pub project: String,
+    /// The first thing it said, on one line.
+    pub line: String,
 }
 
 /// How many other projects one message may speak for.
@@ -203,6 +223,9 @@ pub const ALSO_MOST: usize = 5;
 
 /// How long two identical failures still count as the same event.
 pub const ALSO_WINDOW_MS: i64 = 20 * 60_000;
+
+/// How long two finished builds still count as one piece of news.
+pub const FINISHED_WINDOW_MS: i64 = 15 * 60_000;
 
 impl Notice {
     /// Adds `project` to the message that already says the same thing, if there is one from the
@@ -216,6 +239,7 @@ impl Notice {
             !n.test
                 && n.kind == Kind::Error
                 && n.question.is_none()
+                && n.outcome.is_none()
                 && n.body == body
                 && n.project != project
                 && !n.also.iter().any(|p| p == project)
@@ -224,6 +248,32 @@ impl Notice {
                 && now >= n.at_ms
         })?;
         twin.also.push(project.to_owned());
+        let id = twin.id;
+        twin.tg.request_edit();
+        twin.dc.request_edit();
+        Some(id)
+    }
+
+    /// Adds `project` to a message about a build that finished in the same few minutes, so three
+    /// builds ending together are one piece of news instead of three. Returns that message's id.
+    /// Never a question, never the test message, and each project's own line is kept.
+    pub fn merge_finished(notices: &mut [Notice], project: &str, kind: Kind, body: &str, now: i64) -> Option<u64> {
+        if kind != Kind::Done || body.trim().is_empty() {
+            return None;
+        }
+        let line = crate::text::gist(body, 120);
+        let twin = notices.iter_mut().rev().find(|n| {
+            !n.test
+                && n.kind == Kind::Done
+                && n.question.is_none()
+                && n.outcome.is_none()
+                && n.project != project
+                && !n.finished.iter().any(|t| t.project == project)
+                && n.finished.len() < ALSO_MOST
+                && now - n.at_ms < FINISHED_WINDOW_MS
+                && now >= n.at_ms
+        })?;
+        twin.finished.push(Twin { project: project.to_owned(), line });
         let id = twin.id;
         twin.tg.request_edit();
         twin.dc.request_edit();

@@ -13,6 +13,58 @@ pub fn clip(s: &str, max: usize) -> String {
     format!("{}…", cut[..end].trim_end())
 }
 
+/// The first thing a finished build said, on one line — used when several names share one message.
+pub fn gist(body: &str, max: usize) -> String {
+    let line = body.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+    clip(line, max)
+}
+
+/// What makes two errors the same error when the person asks not to hear one of them again:
+/// the words, with the numbers (times, limits, counts) set aside and the spacing evened out.
+/// So "Hết lượt lúc 6:40pm" and tomorrow's "Hết lượt lúc 4:20am" are one shape.
+pub fn shape(body: &str) -> String {
+    let mut out = String::new();
+    let mut number = false;
+    for c in body.trim().chars() {
+        if c.is_numeric() {
+            if !number {
+                out.push('#');
+                number = true;
+            }
+            continue;
+        }
+        number = false;
+        out.push(if c.is_whitespace() { ' ' } else { c });
+    }
+    let mut tidy = String::new();
+    for c in out.chars() {
+        if c == ' ' && tidy.ends_with(' ') {
+            continue;
+        }
+        tidy.push(c);
+    }
+    clip(&meridiem(&tidy.trim()), 160)
+}
+
+/// `6:40pm` and `4:20am` are the same slot on another day: the two little letters go too.
+fn meridiem(s: &str) -> String {
+    let all: Vec<char> = s.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < all.len() {
+        let pair: String = all[i..(i + 2).min(all.len())].iter().collect::<String>().to_lowercase();
+        let loose = (i == 0 || !all[i - 1].is_alphanumeric()) && (i + 2 >= all.len() || !all[i + 2].is_alphanumeric());
+        if loose && (pair == "am" || pair == "pm") {
+            out.push('#');
+            i += 2;
+            continue;
+        }
+        out.push(all[i]);
+        i += 1;
+    }
+    out
+}
+
 /// Markdown to plain words: `[a](b)` becomes `a (b)`, marks are dropped.
 pub fn plain(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -258,9 +310,12 @@ pub fn parts(s: &str, max: usize) -> Vec<String> {
 
 pub fn heading(n: &Notice) -> (&'static str, String) {
     if n.test {
-        return ("🔔", "Tin thử từ C.A.S.A.K".into());
+        return ("🔔", "Tin thử từ C.A.S.A.K.".into());
     }
     match (n.kind, &n.question) {
+        (Kind::Done, _) if !n.finished.is_empty() => {
+            ("✅", format!("Xong: {} và {} dự án khác", n.project, n.finished.len()))
+        }
         (Kind::Done, _) => ("✅", format!("Xong: {}", n.project)),
         (Kind::Error, _) => ("⛔", format!("Lỗi: {}", n.project)),
         (Kind::Question, Some(q)) if q.approval => ("🔐", format!("Chờ cho phép: {}", n.project)),
@@ -290,13 +345,21 @@ pub fn details(n: &Notice, cfg: &Config, two_way: bool, room: usize) -> String {
     if !n.also.is_empty() {
         parts.push(format!("Cùng lúc đó cũng y như vậy: {}.", n.also.join(", ")));
     }
+    if !n.finished.is_empty() {
+        let list: Vec<String> = if cfg.include_body {
+            n.finished.iter().map(|t| format!("• {} — {}", t.project, t.line)).collect()
+        } else {
+            n.finished.iter().map(|t| format!("• {}", t.project)).collect()
+        };
+        parts.push(format!("Cùng lúc đó cũng xong:\n{}", list.join("\n")));
+    }
     parts.push(choices);
     let id = n.id;
     if let Some(o) = &n.outcome {
         parts.push(format!("➜ {o}"));
     } else if let Some(q) = &n.question {
         parts.push(match (two_way, q.approval) {
-            (false, _) => "Mở Craft Anything hoặc C.A.S.A.K trên máy để trả lời.".into(),
+            (false, _) => "Mở Craft Anything hoặc C.A.S.A.K. trên máy để trả lời.".into(),
             (true, true) if n.approvable(cfg) => format!("Bấm một nút, hoặc gửi /allow {id} để cho phép lần này, /deny {id} để không cho."),
             (true, true) => "Quyết định trong Craft Anything trên máy tính.".into(),
             (true, false) if q.choices.is_empty() => format!("Trả lời tin này, hoặc gửi /answer {id} rồi tới câu trả lời."),
@@ -411,7 +474,60 @@ mod tests {
                 dc: Delivery::Off,
                 pictured: false,
                 also: Vec::new(),
+                finished: Vec::new(),
             })
             .collect()
+    }
+
+    #[test]
+    fn one_message_can_speak_for_the_projects_that_finished_together() {
+        let done = |project: &str, body: &str| {
+            let mut n = make(&[("D:\\\\a", project)]);
+            n[0].kind = Kind::Done;
+            n[0].body = body.into();
+            n
+        };
+        let mut n = done("Dự án A", "Trang đặt bàn chạy được trên điện thoại.\n\nKiểm tra: 3 đạt.");
+        // Another build ending minutes later joins the message, with the one line it said.
+        let id = Notice::merge_finished(&mut n, "Dự án B", Kind::Done, "Sổ thu chi cộng được tiền điện.\n\nKiểm tra: 2 đạt.", 60_000);
+        assert_eq!(id, Some(0));
+        assert_eq!(n[0].finished.len(), 1);
+        assert_eq!(n[0].finished[0].project, "Dự án B");
+        assert_eq!(n[0].finished[0].line, "Sổ thu chi cộng được tiền điện.");
+        assert_eq!(heading(&n[0]).1, "Xong: Dự án A và 1 dự án khác");
+        // Twice from the same project adds nothing.
+        assert_eq!(Notice::merge_finished(&mut n, "Dự án B", Kind::Done, "Khác.", 60_000), None);
+        // An error, a question or an old finish keeps its own message.
+        assert_eq!(Notice::merge_finished(&mut n, "Dự án C", Kind::Error, "Hỏng.", 60_000), None);
+        assert_eq!(Notice::merge_finished(&mut n, "Dự án C", Kind::Question, "Hỏng.", 60_000), None);
+        assert_eq!(Notice::merge_finished(&mut n, "Dự án C", Kind::Done, "Xong.", 5_000_000), None);
+        // The body of the second build is on the message too.
+        let said = details(&n[0], &Config::default(), false, ROOM);
+        assert!(said.contains("Cùng lúc đó cũng xong:\n• Dự án B — Sổ thu chi cộng được tiền điện."), "{said}");
+        // With content switched off, only the names travel.
+        let bare = Config { include_body: false, ..Default::default() };
+        let said = details(&n[0], &bare, false, ROOM);
+        assert!(said.contains("• Dự án B\n") || said.contains("• Dự án B"), "{said}");
+        assert!(!said.contains("cộng được tiền điện."), "{said}");
+    }
+
+    #[test]
+    fn the_line_under_a_name_is_short_and_on_one_row() {
+        assert_eq!(gist("\n\n  Dòng đầu.  \nDòng hai.", 120), "Dòng đầu.");
+        assert_eq!(gist("", 10), "");
+        assert!(gist(&"ừ ".repeat(200), 40).ends_with('…'));
+    }
+
+    #[test]
+    fn the_same_error_another_day_is_the_same_shape() {
+        let today = shape("Hết lượt dùng AI (giới hạn 5 giờ), nên việc dừng lại. Có lại lượt lúc 6:40pm.");
+        let tomorrow = shape("Hết lượt dùng AI (giới hạn 5 giờ), nên việc dừng lại.  Có lại lượt lúc 4:20am.");
+        assert_eq!(today, tomorrow);
+        assert!(today.contains('#'), "{today}");
+        // Different words stay different; the limit itself is not what the person is tiring of.
+        assert_ne!(today, shape("Khoá API sai."));
+        assert_eq!(shape("Giới hạn 5 giờ."), shape("Giới hạn 8 giờ."));
+        assert_ne!(shape("Hết lượt dùng AI."), shape("Hết lượt dùng ảnh."));
+        assert_eq!(shape("   "), "");
     }
 }

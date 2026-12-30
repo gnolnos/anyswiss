@@ -218,7 +218,7 @@ impl Drop for Scratch {
     }
 }
 
-/// Ends the browser and every helper it started once this value goes, even when C.A.S.A.K itself is
+/// Ends the browser and every helper it started once this value goes, even when C.A.S.A.K. itself is
 /// closed in the middle of a picture: a hidden browser often ignores being asked to close.
 #[cfg(windows)]
 struct Leash(windows_sys::Win32::Foundation::HANDLE);
@@ -604,7 +604,7 @@ mod tests {
         }
     }
 
-    /// Letting go of the leash is what happens when C.A.S.A.K is closed in the middle of a picture.
+    /// Letting go of the leash is what happens when C.A.S.A.K. is closed in the middle of a picture.
     /// Windows may take a minute to clear the ended browser away, so this asks whether it still
     /// answers, not whether it is still listed.
     #[cfg(windows)]

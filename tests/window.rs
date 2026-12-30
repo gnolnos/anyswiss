@@ -23,7 +23,7 @@ unsafe extern "system" fn each(h: HWND, l: LPARAM) -> i32 {
         GetWindowThreadProcessId(h, &mut pid);
         GetWindowTextW(h, name.as_mut_ptr(), 64)
     };
-    if pid == look.pid && String::from_utf16_lossy(&name[..n as usize]) == "C.A.S.A.K" {
+    if pid == look.pid && String::from_utf16_lossy(&name[..n as usize]) == "C.A.S.A.K." {
         look.found = h;
         return 0;
     }

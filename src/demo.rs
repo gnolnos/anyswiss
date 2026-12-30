@@ -52,6 +52,7 @@ pub fn state() -> State {
             dc,
             pictured: kind == Kind::Done,
             also: Vec::new(),
+            finished: Vec::new(),
         });
     };
     let ask = |id: &str, c: &[&str]| Some(Question { id: id.into(), approval: false, choices: c.iter().map(|s| s.to_string()).collect(), allow_text: true, whole: true });
@@ -63,6 +64,13 @@ pub fn state() -> State {
     // Two more projects stopped for the same reason at the same time: one message speaks for all.
     for n in s.notices.iter_mut().filter(|n| n.kind == Kind::Error) {
         n.also = vec!["Album ảnh gia đình".into(), "Sổ thu chi".into()];
+    }
+    // And two builds finished a few minutes apart: one message tells them all.
+    for n in s.notices.iter_mut().filter(|n| n.kind == Kind::Done) {
+        n.finished = vec![
+            Twin { project: "Sổ thu chi".into(), line: "Ghi chi phí bằng ảnh hoá đơn, tổng tháng này tự cộng.".into() },
+            Twin { project: "Trang đặt bàn".into(), line: "Khách chọn được giờ trống trên điện thoại.".into() },
+        ];
     }
     s
 }

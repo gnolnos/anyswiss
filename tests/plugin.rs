@@ -1,4 +1,4 @@
-//! C.A.S.A.K as a plugin: what Craft Anything asks, and what reaches the phone.
+//! C.A.S.A.K. as a plugin: what Craft Anything asks, and what reaches the phone.
 
 use casak::craft::Cli;
 use casak::engine::{Endpoints, Engine};

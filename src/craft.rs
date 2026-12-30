@@ -134,7 +134,7 @@ pub trait Craft: Send + Sync {
     fn set_effort(&self, _ai: &str, _level: &str) -> Result<(), String> {
         Err(NOT_HERE.into())
     }
-    /// Whether C.A.S.A.K is one of Craft Anything's plugins.
+    /// Whether C.A.S.A.K. is one of Craft Anything's plugins.
     fn plugin_on(&self) -> Result<bool, String> {
         Ok(false)
     }
@@ -342,9 +342,9 @@ impl Craft for Cli {
         if !on {
             return self.call("plugins-remove", json!({"id": PLUGIN})).map(|_| ());
         }
-        let command = program.to_str().ok_or("Đường dẫn của C.A.S.A.K có ký tự lạ.")?;
-        self.call("plugins-add", json!({"id": PLUGIN, "name": "C.A.S.A.K", "command": command, "args": ["--mcp"], "replace": true}))?;
-        // Starts C.A.S.A.K once so Craft Anything can read its tools; the person just asked for it.
+        let command = program.to_str().ok_or("Đường dẫn của C.A.S.A.K. có ký tự lạ.")?;
+        self.call("plugins-add", json!({"id": PLUGIN, "name": "C.A.S.A.K.", "command": command, "args": ["--mcp"], "replace": true}))?;
+        // Starts C.A.S.A.K. once so Craft Anything can read its tools; the person just asked for it.
         self.call_with("plugins-refresh", &["--allow-run"], json!({"id": PLUGIN})).map(|_| ())
     }
 

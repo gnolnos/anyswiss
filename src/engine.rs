@@ -446,6 +446,39 @@ impl Engine {
         true
     }
 
+    /// The person asked not to hear this error again. Two errors with the same words and other
+    /// numbers are one kind, so tomorrow's copy stays quiet too. Returns what to tell them.
+    pub fn quiet(&self, id: u64) -> Result<String, String> {
+        let shape = {
+            let c = self.lock();
+            let n = c.state.notices.iter().find(|n| n.id == id).ok_or("Tin này đã quá cũ.")?;
+            if n.kind != Kind::Error {
+                return Err("Chỉ tắt được tin lỗi.".into());
+            }
+            text::shape(&n.body)
+        };
+        if shape.is_empty() {
+            return Err("Tin này không có nội dung, không tắt được.".into());
+        }
+        {
+            let mut c = self.lock();
+            c.cfg.quiet.insert(shape);
+            c.settle(id, "Từ giờ mình thôi báo lỗi kiểu này.".into());
+            self.save(&c);
+        }
+        self.changed();
+        Ok("Từ giờ mình thôi báo lỗi kiểu này. Muốn nghe lại thì mở C.A.S.A.K. rồi vào mục Tuỳ chọn.".into())
+    }
+
+    /// Hears that kind of error again.
+    pub fn unquiet(&self, shape: &str) {
+        let mut c = self.lock();
+        c.cfg.quiet.remove(shape);
+        self.save(&c);
+        drop(c);
+        self.changed();
+    }
+
     pub fn send_test(&self) {
         let mut c = self.lock();
         let (tg, dc) = c.targets();
@@ -456,7 +489,7 @@ impl Engine {
             at_ms: now_ms(),
             kind: Kind::Done,
             folder: String::new(),
-            project: "C.A.S.A.K".into(),
+            project: "C.A.S.A.K.".into(),
             body: "Đường dây đã thông. Từ giờ bạn chỉ nhận lỗi, câu hỏi và tin đã xong.".into(),
             question: None,
             outcome: None,
@@ -465,6 +498,7 @@ impl Engine {
             dc,
             pictured: false,
             also: Vec::new(),
+            finished: Vec::new(),
         });
         self.save_state(&c);
     }
@@ -486,7 +520,7 @@ impl Engine {
                 return Err(if c.cfg.allow_approve {
                     "Tin không hiện hết được việc AI xin, nên hãy quyết định trong Craft Anything trên máy tính.".into()
                 } else {
-                    "Duyệt từ xa đang tắt. Quyết định trong Craft Anything trên máy tính, hoặc bật trong C.A.S.A.K, mục Tuỳ chọn.".into()
+                    "Duyệt từ xa đang tắt. Quyết định trong Craft Anything trên máy tính, hoặc bật lại trong phần Tuỳ chọn của C.A.S.A.K.".into()
                 });
             }
             let pair = (n.folder.clone(), q.id.clone());
@@ -772,6 +806,11 @@ impl Engine {
                 };
                 self.launch(folder, Some(words))
             }
+            // The person has heard this one enough: the same error, said another day, stays quiet.
+            "x" => match self.quiet(id) {
+                Ok(what) => what.into(),
+                Err(e) => e.into(),
+            },
             "r" => {
                 let folder = self.lock().state.notices.iter().find(|n| n.id == id).map(|n| n.folder.clone());
                 match folder {
@@ -855,7 +894,7 @@ impl Core {
 
     fn may_start(&self, folder: &str) -> Result<(), String> {
         if !self.cfg.allow_followup {
-            return Err("Giao việc từ xa đang tắt. Bật trong C.A.S.A.K, mục Tuỳ chọn, nếu bạn muốn dùng.".into());
+            return Err("Giao việc từ xa đang tắt. Muốn dùng thì bật lại trong phần Tuỳ chọn của C.A.S.A.K.".into());
         }
         match self.projects.iter().find(|p| p.folder == folder) {
             None => Err("Không còn thấy dự án này trong Craft Anything.".into()),
@@ -869,6 +908,10 @@ impl Core {
         if !self.cfg.wants(e.kind) || self.cfg.muted.contains(&p.folder) {
             return false;
         }
+        // An error the person asked to stop hearing is no longer news.
+        if e.kind == Kind::Error && self.cfg.quieted(&e.body) {
+            return false;
+        }
         let now = now_ms();
         let repeat = e.kind == Kind::Error
             && self.state.notices.iter().rev().any(|n| n.folder == p.folder && n.kind == e.kind && n.body == e.body && now - n.at_ms < 10 * 60_000);
@@ -877,6 +920,10 @@ impl Core {
         }
         // Three projects that fail together for the same reason are one piece of news, not three.
         if Notice::merge_same_error(&mut self.state.notices, &p.name, e.kind, &e.body, now).is_some() {
+            return true;
+        }
+        // So are three builds that finish at once.
+        if Notice::merge_finished(&mut self.state.notices, &p.name, e.kind, &e.body, now).is_some() {
             return true;
         }
         let (tg, dc) = self.targets();
@@ -896,6 +943,7 @@ impl Core {
             dc,
             pictured: false,
             also: Vec::new(),
+            finished: Vec::new(),
         };
         self.queue_done(&n);
         self.state.notices.push(n);

@@ -1,11 +1,11 @@
-# C.A.S.A.K — Craft Anything Swiss Army Knife
+# C.A.S.A.K. — Craft Anything's Swiss Army Knife
 
 *A companion program for Craft Anything. Written for the person who builds with it, offered to the
 author as a support tool.*
 
 ## In one paragraph
 
-Craft Anything is good at building things while you watch. C.A.S.A.K is the small program that runs
+Craft Anything is good at building things while you watch. C.A.S.A.K. is the small program that runs
 beside it and carries the chores you'd otherwise do by hand: it tells your phone when a build fails,
 when the builder asks something, or when the work is done — and it takes your answer back from the
 same chat. Everything it does sits on top of `craft-anything-cli`. Nothing in Craft Anything needs
@@ -23,13 +23,13 @@ things you reach for every day:
 | Pictures | The screenshots Craft Anything took. A built website that was never photographed is opened out of sight and photographed for desktop and phone. |
 | Builder & model | `/builder`, `/model`, `/effort` read and write Craft Anything's own settings, so a project can be moved to another AI from the phone. |
 | Handover | `/followup 15 …` passes more work into a project — off unless you turn it on, and it asks first. |
-| Plugin | Switched on in Options, C.A.S.A.K becomes an MCP plugin of Craft Anything with two tools, `notify` and `status`, so a builder can leave the person a short note. |
+| Plugin | Switched on in Options, C.A.S.A.K. becomes an MCP plugin of Craft Anything with two tools, `notify` and `status`, so a builder can leave the person a short note. |
 
 ## What it asks of Craft Anything
 
 Nothing. It calls the CLI the way any program on the machine would; it never edits a project's
 files, its database or its settings beyond the builder, model and effort switches the person asks
-for. If Craft Anything's CLI changes shape, C.A.S.A.K breaks — which is a fair trade for shipping
+for. If Craft Anything's CLI changes shape, C.A.S.A.K. breaks — which is a fair trade for shipping
 without touching your tree.
 
 The one thing worth having upstream is the section in `docs/extending.md` that comes with the

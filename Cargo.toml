@@ -1,9 +1,9 @@
 [package]
 name = "casak"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-description = "C.A.S.A.K (Craft Anything Swiss Army Knife): chuyển lỗi, câu hỏi và tin đã xong của Craft Anything lên Telegram hoặc Discord"
+description = "C.A.S.A.K. (Craft Anything's Swiss Army Knife): chuyển lỗi, câu hỏi và tin đã xong của Craft Anything lên Telegram hoặc Discord"
 
 [lib]
 name = "casak"

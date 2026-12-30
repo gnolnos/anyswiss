@@ -60,8 +60,16 @@ pub fn buttons_for(n: &Notice, cfg: &Config) -> Vec<(String, String)> {
     if n.approvable(cfg) {
         return vec![("Cho phép lần này".into(), format!("y:{}", n.id)), ("Không cho".into(), format!("n:{}", n.id))];
     }
-    if n.kind == Kind::Error && !n.test && cfg.allow_followup {
-        return vec![("Thử lại".into(), format!("r:{}", n.id))];
+    if n.kind == Kind::Error && !n.test {
+        let mut rows = Vec::new();
+        if cfg.allow_followup {
+            rows.push(("Thử lại".into(), format!("r:{}", n.id)));
+        }
+        // Only while this error is still the one on show.
+        if n.outcome.is_none() {
+            rows.push(("Thôi báo lỗi này".into(), format!("x:{}", n.id)));
+        }
+        return rows;
     }
     if n.kind == Kind::Done && !n.test {
         return vec![("Xem ảnh".into(), format!("s:{}", mark(&n.folder)))];
@@ -285,7 +293,7 @@ fn handle(e: &Arc<Engine>, token: &str, u: &Value) {
                 e.save(&c);
             }
             e.changed();
-            say(e, token, chat, &"Đã ghép với C.A.S.A.K trên máy của bạn. Từ giờ tôi chỉ nhắn khi có lỗi, có câu hỏi hoặc khi xong việc.".into());
+            say(e, token, chat, &"Đã ghép xong với C.A.S.A.K. Từ giờ chỉ nhắn khi có lỗi, có câu hỏi hoặc khi xong việc.".into());
         }
         return;
     }

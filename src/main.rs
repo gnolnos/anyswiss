@@ -8,6 +8,7 @@ mod ui;
 use casak::craft::Cli;
 use casak::engine::{Endpoints, Engine, Link};
 use casak::model::{self, Config, State};
+use casak::text;
 use eframe::egui::{self, ViewportBuilder, ViewportCommand, WindowLevel};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -76,7 +77,16 @@ fn main() -> eframe::Result {
 
     let dir = model::data_dir();
     let engine = if a.demo {
-        let cfg = Config { tg_token: "1:x".into(), tg_chat: Some(1), dc_token: "x".into(), dc_channel: Some("1".into()), tg_who: "Lan".into(), dc_who: "Lan".into(), ..Default::default() };
+        let cfg = Config {
+            tg_token: "1:x".into(),
+            tg_chat: Some(1),
+            dc_token: "x".into(),
+            dc_channel: Some("1".into()),
+            tg_who: "Lan".into(),
+            dc_who: "Lan".into(),
+            quiet: std::iter::once(text::shape("Hết lượt dùng AI (giới hạn 5 giờ), nên việc dừng lại. Có lại lượt lúc 6:40pm.")).collect(),
+            ..Default::default()
+        };
         let cfg = match a.link.as_str() {
             "none" => Config::default(),
             "pairing" => Config { tg_chat: None, dc_channel: None, ..cfg },
@@ -114,7 +124,7 @@ fn main() -> eframe::Result {
 
     let icon = egui::IconData { rgba: look::icon(64, false), width: 64, height: 64 };
     let mut view = ViewportBuilder::default()
-        .with_title("C.A.S.A.K")
+        .with_title("C.A.S.A.K.")
         .with_inner_size(a.size.unwrap_or([1040.0, 720.0]))
         .with_min_inner_size([460.0, 420.0])
         .with_icon(icon);

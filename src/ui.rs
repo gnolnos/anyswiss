@@ -47,7 +47,7 @@ pub struct App {
     plugin: Arc<std::sync::Mutex<Plugin>>,
 }
 
-/// C.A.S.A.K as a plugin of Craft Anything.
+/// C.A.S.A.K. as a plugin of Craft Anything.
 #[derive(Default)]
 struct Plugin {
     on: bool,
@@ -137,9 +137,9 @@ impl eframe::App for App {
             let busy = c.projects.iter().filter(|p| p.active()).count();
             drop(c);
             let tip = match (open, busy) {
-                (0, 0) => "C.A.S.A.K: không có việc nào đang chạy".to_owned(),
-                (0, b) => format!("C.A.S.A.K: {b} dự án đang dựng"),
-                (o, _) => format!("C.A.S.A.K: {o} câu đang chờ bạn"),
+                (0, 0) => "C.A.S.A.K. — không có việc nào đang chạy".to_owned(),
+                (0, b) => format!("C.A.S.A.K. — {b} dự án đang dựng"),
+                (o, _) => format!("C.A.S.A.K. — {o} câu đang chờ bạn"),
             };
             t.update(open, tip);
         }
@@ -278,10 +278,10 @@ impl App {
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(24.0, 32.0), Sense::hover());
                 ui.painter().extend(look::flag_shapes(Kind::Question, false, r.min + vec2(-2.0, 3.0), 26.0, p.accent, p.ink));
-                ui.label(RichText::new("C.A.S.A.K").font(bold(20.0)));
+                ui.label(RichText::new("C.A.S.A.K.").font(bold(20.0)));
                 if ui.available_width() > 620.0 {
                     ui.add_space(8.0);
-                    ui.label(RichText::new("Craft Anything Swiss Army Knife").size(11.5).color(p.mute));
+                    ui.label(RichText::new("Craft Anything's Swiss Army Knife").size(11.5).color(p.mute));
                 }
                 ui.add_space(20.0);
                 for (t, name) in [(Tab::News, "Tin đã báo"), (Tab::Links, "Kết nối"), (Tab::Options, "Tuỳ chọn")] {
@@ -408,10 +408,41 @@ impl App {
                     if !n.also.is_empty() {
                         ui.add(egui::Label::new(RichText::new(format!("Cùng lúc đó cũng y như vậy: {}.", n.also.join(", "))).size(13.5).color(p.mute)).wrap());
                     }
+                    if !n.finished.is_empty() {
+                        let list: Vec<String> = n.finished.iter().map(|t| format!("• {} — {}", t.project, t.line)).collect();
+                        ui.add(egui::Label::new(RichText::new(format!("Cùng lúc đó cũng xong:\n{}", list.join("\n"))).size(13.5).color(p.mute)).wrap());
+                    }
                     if n.answerable() {
-                        self.answer_box(ui, p, n, busy);
+                        self.answer_box(ui, n, busy);
                     } else if n.open_question().is_some() {
                         small(ui, p, "Mở Craft Anything để quyết định.");
+                    }
+                    if n.kind == Kind::Error && !n.test && n.outcome.is_none() {
+                        if ui
+                            .add(egui::Button::new(RichText::new("Thôi báo lỗi này").size(13.0).color(p.on_accent)).fill(p.accent).small())
+                            .on_hover_text("Lỗi cùng kiểu xảy ra lúc khác cũng không báo nữa.")
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            let (e, errors, id) = (self.e.clone(), self.reply_errors.clone(), n.id);
+                            std::thread::spawn(move || {
+                                let r = e.quiet(id);
+                                let mut errors = errors.lock().unwrap();
+                                match r {
+                                    Ok(_) => {
+                                        errors.remove(&id);
+                                    }
+                                    Err(why) => {
+                                        errors.insert(id, why);
+                                    }
+                                }
+                                drop(errors);
+                                e.changed();
+                            });
+                        }
+                    }
+                    if let Some(why) = self.reply_errors.lock().unwrap().get(&n.id).cloned() {
+                        trouble(ui, p, &why);
                     }
                     if let Some(o) = &n.outcome {
                         ui.add(egui::Label::new(RichText::new(o).font(bold(14.0)).color(p.done)).wrap());
@@ -446,7 +477,7 @@ impl App {
         }
     }
 
-    fn answer_box(&mut self, ui: &mut Ui, p: &Pal, n: &Notice, busy: bool) {
+    fn answer_box(&mut self, ui: &mut Ui, n: &Notice, busy: bool) {
         let q = n.question.as_ref().unwrap();
         let mut chosen = None;
         ui.add_enabled_ui(!busy, |ui| {
@@ -467,9 +498,6 @@ impl App {
                 });
             }
         });
-        if let Some(e) = self.reply_errors.lock().unwrap().get(&n.id) {
-            trouble(ui, p, e);
-        }
         if let Some(a) = chosen {
             let (e, errors, id) = (self.e.clone(), self.reply_errors.clone(), n.id);
             std::thread::spawn(move || {
@@ -874,6 +902,23 @@ impl App {
             }
         });
         ui.add_space(4.0);
+        if !cfg.quiet.is_empty() {
+            let quiet: Vec<String> = cfg.quiet.iter().cloned().collect();
+            card(p).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new("Lỗi đã tắt tiếng").font(bold(16.0)));
+                small(ui, p, "Bạn đã bảo thôi báo những lỗi này. Lỗi cùng kiểu, xảy ra lúc khác, cũng không báo nữa.");
+                for shape in quiet {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(egui::Label::new(RichText::new(shape.replace('#', "…")).size(13.0).color(p.mute)).wrap());
+                        if ui.add(egui::Button::new(RichText::new("Báo lại").size(13.0).color(p.ink)).fill(p.hover).small()).clicked() {
+                            self.e.unquiet(&shape);
+                        }
+                    });
+                }
+            });
+            ui.add_space(4.0);
+        }
         card(p).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new("Trong Craft Anything").font(bold(16.0)));
@@ -886,7 +931,7 @@ impl App {
                 p,
                 now,
                 "Cho AI nhắn thẳng cho tôi",
-                "Thêm C.A.S.A.K vào phần mở rộng của Craft Anything để AI gửi được lời nhắn ngắn tới điện thoại bạn. Craft Anything vẫn hỏi bạn trước mỗi lần gửi. Mở lại Craft Anything để bắt đầu dùng.",
+                "Thêm C.A.S.A.K. vào phần mở rộng của Craft Anything để AI gửi được lời nhắn ngắn tới điện thoại bạn. Craft Anything vẫn hỏi bạn trước mỗi lần gửi. Mở lại Craft Anything để bắt đầu dùng.",
             ) && !busy
             {
                 self.plugin.lock().unwrap().busy = true;
@@ -919,7 +964,7 @@ impl App {
                         ctx.request_repaint();
                     });
                 }
-                small(ui, p, "Đóng cửa sổ thì C.A.S.A.K vẫn canh. Muốn tắt hẳn, bấm chuột phải vào biểu tượng cạnh đồng hồ.");
+                small(ui, p, "Đóng cửa sổ thì C.A.S.A.K. vẫn canh. Muốn tắt hẳn, bấm chuột phải vào biểu tượng cạnh đồng hồ.");
                 ui.add_space(4.0);
             }
             ui.label("Chỗ cài Craft Anything (để trống thì tự tìm)");

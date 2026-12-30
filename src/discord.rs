@@ -402,7 +402,7 @@ fn heard(e: &Arc<Engine>, token: &str, me: &str, d: &Value) {
                 e.save(&c);
             }
             e.changed();
-            say(e, token, channel, &"Đã ghép với C.A.S.A.K trên máy của bạn. Từ giờ tôi chỉ nhắn vào kênh này khi có lỗi, có câu hỏi hoặc khi xong việc.".into());
+            say(e, token, channel, &"Đã ghép xong với C.A.S.A.K. Từ giờ chỉ nhắn vào kênh này khi có lỗi, có câu hỏi hoặc khi xong việc.".into());
         }
         return;
     }

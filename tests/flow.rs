@@ -841,3 +841,93 @@ fn projects_failing_together_are_one_message() {
         assert_eq!(e.lock().state.notices.len(), 2);
     }
 }
+
+/// Two builds ending minutes apart are one message as well, each keeping the line it said.
+#[test]
+fn projects_finished_together_are_one_message() {
+    let (base, log) = http(|what, _| {
+        if what.ends_with("sendMessage") {
+            (200, json!({"ok": true, "result": {"message_id": 700}}))
+        } else {
+            (200, json!({"ok": true, "result": true}))
+        }
+    });
+    let dir = temp("finished");
+    let cfg = Config { tg_token: "123456:AAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(), tg_chat: Some(7), tg_user: Some(7), ..Default::default() };
+    let ends = Endpoints { telegram: base, ..Default::default() };
+    let e = Engine::new(cfg, State::default(), Box::new(Fake::default()), ends, Some(dir), Duration::from_millis(50));
+    let fin = |c: &mut casak::engine::Core, name: &str, said: &str| {
+        let p = Project { folder: format!("D:/{name}"), name: name.into(), ..Default::default() };
+        c.record(&p, casak::watch::Event { kind: Kind::Done, body: said.into(), question: None })
+    };
+    {
+        let mut c = e.lock();
+        assert!(fin(&mut c, "Dự án A", "Trang đặt bàn chạy được trên điện thoại.\n\nKiểm tra: 3 đạt."));
+        assert!(fin(&mut c, "Dự án B", "Sổ thu chi cộng được tiền điện.\n\nKiểm tra: 2 đạt."));
+    }
+    {
+        let c = e.lock();
+        assert_eq!(c.state.notices.len(), 1, "one message for two finished builds");
+        assert_eq!(c.state.notices[0].finished.len(), 1);
+    }
+    assert!(e.send_one(Channel::Telegram));
+    until("one message names both builds", || {
+        found(&log, "sendMessage", "Xong: Dự án A và 1 dự án khác").is_some_and(|m| {
+            let t = m["text"].as_str().unwrap_or_default();
+            t.contains("Cùng lúc đó cũng xong:") && t.contains("Dự án B — Sổ thu chi cộng được tiền điện.")
+        })
+    });
+    assert_eq!(log.lock().unwrap().iter().filter(|(p, _)| p.contains("sendMessage")).count(), 1);
+
+    // A third build finishing a moment later joins that same message instead of sending another.
+    assert!(fin(&mut e.lock(), "Dự án C", "Trang bán hàng nhận được đơn.\n\nKiểm tra: 1 đạt."));
+    assert!(e.send_one(Channel::Telegram));
+    until("the same message grows one line", || {
+        found(&log, "editMessageText", "Dự án C — Trang bán hàng nhận được đơn.").is_some_and(|m| m["message_id"] == 700)
+    });
+    assert_eq!(log.lock().unwrap().iter().filter(|(p, _)| p.contains("sendMessage")).count(), 1);
+}
+
+/// "Thôi báo lỗi này" makes that kind of error stay quiet for good — and nothing else.
+#[test]
+fn an_error_can_be_told_to_stay_quiet() {
+    let dir = temp("quiet");
+    let e = Engine::new(Config::default(), State::default(), Box::new(Fake::default()), Endpoints::default(), Some(dir.clone()), Duration::from_millis(50));
+    let fail = |c: &mut casak::engine::Core, name: &str, why: &str| {
+        let p = Project { folder: format!("D:/{name}"), name: name.into(), ..Default::default() };
+        c.record(&p, casak::watch::Event { kind: Kind::Error, body: why.into(), question: None })
+    };
+    let why = "Hết lượt dùng AI (giới hạn 5 giờ), nên việc dừng lại. Có lại lượt lúc 6:40pm.";
+    assert!(fail(&mut e.lock(), "Dự án A", why));
+    let id = e.lock().state.notices[0].id;
+    // The offer is on the message while that error is the one on show.
+    {
+        let c = e.lock();
+        let rows = casak::telegram::buttons_for(&c.state.notices[0], &c.cfg);
+        assert!(rows.iter().any(|(t, d)| t == "Thôi báo lỗi này" && *d == format!("x:{id}")), "{rows:?}");
+        assert!(rows.iter().all(|(t, _)| t != "Thử lại"), "giao việc từ xa vẫn tắt");
+    }
+    let said = e.on_button(&format!("x:{id}"));
+    assert!(said.text.contains("thôi báo lỗi kiểu này"), "{}", said.text);
+    {
+        let c = e.lock();
+        assert_eq!(c.cfg.quiet.len(), 1);
+        assert!(c.state.notices[0].outcome.is_some(), "the message says what was done");
+        // Once told, the button goes away.
+        assert!(casak::telegram::buttons_for(&c.state.notices[0], &c.cfg).is_empty());
+    }
+    // Two errands: the same error, said at another time by another project, is no longer news.
+    assert!(!fail(&mut e.lock(), "Dự án B", "Hết lượt dùng AI (giới hạn 5 giờ), nên việc dừng lại. Có lại lượt lúc 4:20am."));
+    assert_eq!(e.lock().state.notices.len(), 1);
+    // A different error, and every question and finished build, still arrive.
+    assert!(fail(&mut e.lock(), "Dự án B", "Khoá API sai."));
+    assert_eq!(e.lock().state.notices.len(), 2);
+    // The setting survives a restart.
+    let saved: Config = serde_json::from_str(&std::fs::read_to_string(dir.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(saved.quiet.len(), 1);
+    // And the person can ask to hear it again.
+    let shape = saved.quiet.iter().next().unwrap().clone();
+    e.unquiet(&shape);
+    assert!(fail(&mut e.lock(), "Dự án C", why));
+    assert_eq!(e.lock().state.notices.len(), 3);
+}

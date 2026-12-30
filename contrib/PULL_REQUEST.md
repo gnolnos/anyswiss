@@ -11,7 +11,7 @@ outside": the five calls, how to page through a conversation, the fields of a wa
 three rules (only the person decides an approval, notice when a question is gone, hide passwords
 before text leaves the computer). No code changes.
 
-**Why now.** I built a small companion that does exactly this — C.A.S.A.K
+**Why now.** I built a small companion that does exactly this — C.A.S.A.K.
 (https://github.com/gnolnos/casak): it sends a Telegram or Discord message only when a build
 failed, the builder asks something, or the work is done, and takes the answer back from chat. It uses
 only the CLI, so it needs no change in Craft Anything. Writing it, the calls above were the part I

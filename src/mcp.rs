@@ -1,4 +1,4 @@
-//! `--mcp`: C.A.S.A.K as a Craft Anything plugin. Craft Anything starts it and talks over
+//! `--mcp`: C.A.S.A.K. as a Craft Anything plugin. Craft Anything starts it and talks over
 //! stdin/stdout; its agents can then send the person a short note on their phone.
 //!
 //! It can only send to the chat the person already paired, and never reads or changes projects.
@@ -53,8 +53,8 @@ impl<'a> Server<'a> {
                 json!({
                     "protocolVersion": asked,
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "casak", "title": "C.A.S.A.K", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": "Sends short notes to the person's own Telegram or Discord. Finished builds, errors and questions are already sent by C.A.S.A.K itself; use notify only for something else worth interrupting them for.",
+                    "serverInfo": {"name": "casak", "title": "C.A.S.A.K.", "version": env!("CARGO_PKG_VERSION")},
+                    "instructions": "Sends short notes to the person's own Telegram or Discord. Finished builds, errors and questions are already sent by C.A.S.A.K. itself; use notify only for something else worth interrupting them for.",
                 })
             }
             "ping" => json!({}),

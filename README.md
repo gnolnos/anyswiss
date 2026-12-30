@@ -1,6 +1,6 @@
-# C.A.S.A.K
+# C.A.S.A.K.
 
-**Craft Anything Swiss Army Knife** — a small background companion for Craft Anything that keeps
+**Craft Anything's Swiss Army Knife** — a small background companion for Craft Anything that keeps
 several everyday chores in one place.
 
 The main one: it watches every project and sends a message to Telegram or Discord only when
@@ -16,6 +16,12 @@ which model it runs, how hard it thinks, and a way to hand over more work from t
 - **One message for projects that fail together**: when several projects stop for the very same
   reason within twenty minutes, the chat gets one message naming them instead of one per project
   ("Cùng lúc đó cũng y như vậy: …"); a project that fails the same way later updates that message.
+- **One message for builds that finish together**: three builds ending within a quarter of an hour
+  arrive as one message, the others listed under it with the line each of them said
+  ("Cùng lúc đó cũng xong: …"), so a quiet morning is not five green ticks.
+- **"Thôi báo lỗi này"** on every error: one tap and that kind of error stops arriving — the same
+  words on another day, with another time and another limit, count as the same error. Questions
+  and finished work keep coming. Turn it back on in the window, under *Lỗi đã tắt tiếng*.
 - **Answer from the chat** with a button, a reply in your own words, or a slash command:
 
   | Command | What it does |
@@ -38,7 +44,7 @@ which model it runs, how hard it thinks, and a way to hand over more work from t
   a picture that's refused is sent lighter or as a file, and pictures you asked for move to the other
   channel when the first one can't take them. A one-way Discord webhook gets them too.
 - **Pictures of the build**: the ones Craft Anything took when it checked the build. For a website it
-  never photographed, C.A.S.A.K opens the built files in Edge or Chrome out of sight, with an empty
+  never photographed, C.A.S.A.K. opens the built files in Edge or Chrome out of sight, with an empty
   profile, and takes a desktop and a phone picture. An app that was never photographed has none.
 - **Builder, model and thinking** are saved in Craft Anything's own settings and count from the next
   build. A Craft Anything window that is already open may need a restart to see a new model.
@@ -50,7 +56,7 @@ which model it runs, how hard it thinks, and a way to hand over more work from t
 - **Safe by default**: only the paired person, in the paired chat, can control it. Bot keys are locked
   to the Windows account. Passwords and keys of common shapes are hidden in messages; unusual ones
   can slip through, and one switch leaves all content out.
-- **Works inside Craft Anything**: switch it on in Options and C.A.S.A.K becomes a plugin (`--mcp`)
+- **Works inside Craft Anything**: switch it on in Options and C.A.S.A.K. becomes a plugin (`--mcp`)
   with two tools, `notify` and `status`, so a builder can send you a short note. Craft Anything asks
   before each call.
 - It uses Craft Anything's own command line and never changes its files; it only reads the pictures and
