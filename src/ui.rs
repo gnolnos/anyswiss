@@ -2,10 +2,10 @@
 
 use crate::look::{self, Pal, bold, pal, primary, switch};
 use crate::system;
-use bao_tin::craft::Answer;
-use bao_tin::engine::{Core, Engine, Link};
-use bao_tin::model::*;
-use bao_tin::{discord, telegram, text};
+use casak::craft::Answer;
+use casak::engine::{COMMANDS, Core, Engine, Link};
+use casak::model::*;
+use casak::{discord, telegram, text};
 use eframe::egui::{self, Align, Color32, Frame, Layout, Margin, RichText, ScrollArea, Sense, Stroke, Ui, vec2};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -47,7 +47,7 @@ pub struct App {
     plugin: Arc<std::sync::Mutex<Plugin>>,
 }
 
-/// AnySwiss as a plugin of Craft Anything.
+/// C.A.S.A.K as a plugin of Craft Anything.
 #[derive(Default)]
 struct Plugin {
     on: bool,
@@ -137,9 +137,9 @@ impl eframe::App for App {
             let busy = c.projects.iter().filter(|p| p.active()).count();
             drop(c);
             let tip = match (open, busy) {
-                (0, 0) => "AnySwiss: không có việc nào đang chạy".to_owned(),
-                (0, b) => format!("AnySwiss: {b} dự án đang dựng"),
-                (o, _) => format!("AnySwiss: {o} câu đang chờ bạn"),
+                (0, 0) => "C.A.S.A.K: không có việc nào đang chạy".to_owned(),
+                (0, b) => format!("C.A.S.A.K: {b} dự án đang dựng"),
+                (o, _) => format!("C.A.S.A.K: {o} câu đang chờ bạn"),
             };
             t.update(open, tip);
         }
@@ -219,6 +219,32 @@ fn trouble(ui: &mut Ui, p: &Pal, s: &str) {
     ui.add(egui::Label::new(RichText::new(s).color(p.error)).wrap());
 }
 
+/// What can be typed in the chat once it's connected.
+fn commands(ui: &mut Ui, p: &Pal) {
+    card(p).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new("Lệnh gõ trong chat").font(bold(16.0)));
+        small(ui, p, "Gõ dấu / trong Telegram hoặc Discord để chọn lệnh. Lệnh nào cần chọn thì bot sẽ đưa nút để bấm.");
+        ui.add_space(2.0);
+        let columns = if ui.available_width() < 620.0 { 1 } else { 2 };
+        let each = COMMANDS.len().div_ceil(columns);
+        ui.columns(columns, |cols| {
+            for (ui, list) in cols.iter_mut().zip(COMMANDS.chunks(each)) {
+                ui.spacing_mut().item_spacing.y = 5.0;
+                for c in list {
+                    ui.horizontal_top(|ui| {
+                        ui.allocate_ui_with_layout(vec2(92.0, 18.0), Layout::left_to_right(Align::Min), |ui| {
+                            ui.set_min_width(92.0);
+                            ui.label(RichText::new(format!("/{}", c.name)).font(bold(13.5)).color(p.accent));
+                        });
+                        ui.add(egui::Label::new(RichText::new(c.about).size(13.5)).wrap());
+                    });
+                }
+            }
+        });
+    });
+}
+
 fn open_web(url: String) {
     std::thread::spawn(move || webbrowser::open(&url));
 }
@@ -252,7 +278,11 @@ impl App {
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(24.0, 32.0), Sense::hover());
                 ui.painter().extend(look::flag_shapes(Kind::Question, false, r.min + vec2(-2.0, 3.0), 26.0, p.accent, p.ink));
-                ui.label(RichText::new("AnySwiss").font(bold(20.0)));
+                ui.label(RichText::new("C.A.S.A.K").font(bold(20.0)));
+                if ui.available_width() > 620.0 {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Craft Anything Swiss Army Knife").size(11.5).color(p.mute));
+                }
                 ui.add_space(20.0);
                 for (t, name) in [(Tab::News, "Tin đã báo"), (Tab::Links, "Kết nối"), (Tab::Options, "Tuỳ chọn")] {
                     let on = self.tab == t;
@@ -375,6 +405,9 @@ impl App {
                         });
                     });
                     ui.add(egui::Label::new(&n.body).wrap());
+                    if !n.also.is_empty() {
+                        ui.add(egui::Label::new(RichText::new(format!("Cùng lúc đó cũng y như vậy: {}.", n.also.join(", "))).size(13.5).color(p.mute)).wrap());
+                    }
                     if n.answerable() {
                         self.answer_box(ui, p, n, busy);
                     } else if n.open_question().is_some() {
@@ -399,6 +432,9 @@ impl App {
                 Delivery::Sent { .. } | Delivery::NeedsEdit { .. } => said.push((format!("Đã gửi {name}"), p.mute)),
                 Delivery::Failed { why } => said.push((format!("{name}: {why}"), p.error)),
             }
+        }
+        if n.pictured {
+            said.push(("Kèm ảnh".into(), p.mute));
         }
         if !said.is_empty() {
             ui.horizontal_wrapped(|ui| {
@@ -530,6 +566,8 @@ impl App {
             card(p).show(ui, |ui| self.telegram(ui, p));
             ui.add_space(8.0);
             card(p).show(ui, |ui| self.discord(ui, p));
+            ui.add_space(8.0);
+            commands(ui, p);
             return;
         }
         ui.columns(2, |cols| {
@@ -538,6 +576,8 @@ impl App {
             card(p).show(&mut cols[0], |ui| ui.with_layout(plain, |ui| self.telegram(ui, p)));
             card(p).show(&mut cols[1], |ui| ui.with_layout(plain, |ui| self.discord(ui, p)));
         });
+        ui.add_space(8.0);
+        commands(ui, p);
     }
 
     fn connected(&mut self, ui: &mut Ui, p: &Pal, ch: Channel, line: &str) {
@@ -810,6 +850,10 @@ impl App {
             if self.option(ui, p, cfg.include_body, "Kèm nội dung", "Tắt đi thì tin chỉ có tên dự án và loại tin.") {
                 self.change(|c| c.cfg.include_body = !cfg.include_body);
             }
+            let about = if cfg.include_body { "Dự án xong là ảnh ứng dụng hoặc trang web tự gửi vào chat." } else { "Cần bật Kèm nội dung thì ảnh mới tự gửi." };
+            if self.option(ui, p, cfg.send_pictures, "Tự gửi ảnh khi xong", about) {
+                self.change(|c| c.cfg.send_pictures = !cfg.send_pictures);
+            }
             if self.option(
                 ui,
                 p,
@@ -842,13 +886,13 @@ impl App {
                 p,
                 now,
                 "Cho AI nhắn thẳng cho tôi",
-                "Thêm AnySwiss vào phần mở rộng của Craft Anything để AI gửi được lời nhắn ngắn tới điện thoại bạn. Craft Anything vẫn hỏi bạn trước mỗi lần gửi. Mở lại Craft Anything để bắt đầu dùng.",
+                "Thêm C.A.S.A.K vào phần mở rộng của Craft Anything để AI gửi được lời nhắn ngắn tới điện thoại bạn. Craft Anything vẫn hỏi bạn trước mỗi lần gửi. Mở lại Craft Anything để bắt đầu dùng.",
             ) && !busy
             {
                 self.plugin.lock().unwrap().busy = true;
                 let (e, s) = (self.e.clone(), self.plugin.clone());
                 std::thread::spawn(move || {
-                    let done = std::env::current_exe().map_err(|_| "Không tìm thấy chính AnySwiss.".to_string()).and_then(|me| e.craft.set_plugin(!now, &me));
+                    let done = std::env::current_exe().map_err(|_| "Không tìm thấy chính C.A.S.A.K.".to_string()).and_then(|me| e.craft.set_plugin(!now, &me));
                     let on = e.craft.plugin_on().unwrap_or(now);
                     *s.lock().unwrap() = Plugin { on, busy: false, why: done.err() };
                     e.changed();
@@ -875,7 +919,7 @@ impl App {
                         ctx.request_repaint();
                     });
                 }
-                small(ui, p, "Đóng cửa sổ thì AnySwiss vẫn canh. Muốn tắt hẳn, bấm chuột phải vào biểu tượng cạnh đồng hồ.");
+                small(ui, p, "Đóng cửa sổ thì C.A.S.A.K vẫn canh. Muốn tắt hẳn, bấm chuột phải vào biểu tượng cạnh đồng hồ.");
                 ui.add_space(4.0);
             }
             ui.label("Chỗ cài Craft Anything (để trống thì tự tìm)");

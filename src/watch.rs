@@ -64,6 +64,9 @@ pub fn digest(seen: &mut Seen, p: &Project, page: &Page, quiet_start: bool) -> V
             if !resumed {
                 out.extend(ending_event(&page.items, first_new + at));
             }
+        } else if seen.open_run && page.note.to_lowercase().contains("waiting for a build slot") {
+            // Started again but queued: until its turn comes the status still tells of the run before.
+            seen.ended_polls = 0;
         } else if seen.open_run && !active {
             // The status says it's over but the conversation doesn't (yet). Give it a moment,
             // then go by the status alone.
@@ -251,6 +254,21 @@ mod tests {
         assert!(look(&mut seen).is_empty());
         assert_eq!(look(&mut seen).len(), 1);
         assert!(look(&mut seen).is_empty());
+    }
+
+    #[test]
+    fn waiting_in_line_is_not_an_error() {
+        let mut seen = Seen { total: 1, ..Default::default() };
+        let mut queued = page("failed", 0, vec![agent("a"), json!({"User": "tiếp đi"})]);
+        queued.note = "Waiting for a build slot.".into();
+        for _ in 0..5 {
+            assert!(digest(&mut seen, &project("failed", 2), &queued, false).is_empty());
+        }
+        assert!(seen.open_run && needs_look(Some(&seen), &project("failed", 2), false));
+        // If it then really fails, that is still told.
+        let mut items = queued.items.clone();
+        items.push(json!({"Error": {"message": "x"}}));
+        assert_eq!(digest(&mut seen, &project("failed", 3), &page("failed", 0, items), false).len(), 1);
     }
 
     #[test]

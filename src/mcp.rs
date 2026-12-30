@@ -1,4 +1,4 @@
-//! `--mcp`: AnySwiss as a Craft Anything plugin. Craft Anything starts it and talks over
+//! `--mcp`: C.A.S.A.K as a Craft Anything plugin. Craft Anything starts it and talks over
 //! stdin/stdout; its agents can then send the person a short note on their phone.
 //!
 //! It can only send to the chat the person already paired, and never reads or changes projects.
@@ -53,8 +53,8 @@ impl<'a> Server<'a> {
                 json!({
                     "protocolVersion": asked,
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "anyswiss", "title": "AnySwiss", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": "Sends short notes to the person's own Telegram or Discord. Finished builds, errors and questions are already sent by AnySwiss itself; use notify only for something else worth interrupting them for.",
+                    "serverInfo": {"name": "casak", "title": "C.A.S.A.K", "version": env!("CARGO_PKG_VERSION")},
+                    "instructions": "Sends short notes to the person's own Telegram or Discord. Finished builds, errors and questions are already sent by C.A.S.A.K itself; use notify only for something else worth interrupting them for.",
                 })
             }
             "ping" => json!({}),
@@ -89,7 +89,7 @@ impl<'a> Server<'a> {
         }
         let cfg = (self.settings)();
         if !cfg.tg_ready() && !cfg.dc_ready() {
-            return Err("No chat is connected yet. The person can connect one in AnySwiss. Nothing was sent.".into());
+            return Err("No chat is connected yet. The person can connect one in C.A.S.A.K. Nothing was sent.".into());
         }
         self.sent.push_back(now);
         let note = format!("💬 {}", text::clip(&text::plain(words), 1000));
@@ -125,7 +125,7 @@ fn tools() -> Value {
         {
             "name": "notify",
             "title": "Send a note to the person's phone",
-            "description": "Send one short plain-text note to the person's own Telegram or Discord, the chat they paired in AnySwiss. Use it sparingly. Don't put passwords, keys or private file contents in it: it leaves this computer.",
+            "description": "Send one short plain-text note to the person's own Telegram or Discord, the chat they paired in C.A.S.A.K. Use it sparingly. Don't put passwords, keys or private file contents in it: it leaves this computer.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"text": {"type": "string", "description": "The note, in the person's language; at most 1000 characters are sent."}},
@@ -137,7 +137,7 @@ fn tools() -> Value {
         {
             "name": "status",
             "title": "See which chats are connected",
-            "description": "Say whether Telegram and Discord are connected in AnySwiss. Shows no names, keys or messages.",
+            "description": "Say whether Telegram and Discord are connected in C.A.S.A.K. Shows no names, keys or messages.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
             "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
         },

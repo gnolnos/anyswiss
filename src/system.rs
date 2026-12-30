@@ -90,7 +90,7 @@ pub mod tray {
     }
 
     pub fn start(show: impl Fn() + Send + Sync + Clone + 'static, quit: impl Fn() + Send + Sync + 'static) -> Option<Tray> {
-        let open = MenuItem::new("Mở AnySwiss", true, None);
+        let open = MenuItem::new("Mở C.A.S.A.K", true, None);
         let end = MenuItem::new("Thoát hẳn", true, None);
         let menu = Menu::new();
         menu.append_items(&[&open, &PredefinedMenuItem::separator(), &end]).ok()?;
@@ -111,7 +111,7 @@ pub mod tray {
         let icon = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
-            .with_tooltip("AnySwiss")
+            .with_tooltip("C.A.S.A.K")
             .with_icon(picture(false)?)
             .build()
             .ok()?;

@@ -1,7 +1,8 @@
 //! Discord: a one-way webhook, or a bot that also hears buttons and replies.
 
-use crate::engine::{COMMANDS, Core, Engine, Link, Reply, Sent, command};
+use crate::engine::{COMMANDS, Core, Engine, Link, Reply, Sent, TakeKind, command};
 use crate::model::{Channel, Config, DiscordMode, Kind, Notice};
+use crate::picture::{self, Picture};
 use crate::{telegram, text};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -35,6 +36,10 @@ fn call(e: &Engine, method: &str, url: &str, token: Option<&str>, body: &Value) 
             r.send_json(body)
         }
     };
+    read(sent)
+}
+
+fn read(sent: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Value, Fail> {
     let mut res = sent.map_err(|_| Fail { code: 0, wait: 0 })?;
     let code = res.status().as_u16();
     let v: Value = res.body_mut().read_json().unwrap_or(Value::Null);
@@ -57,9 +62,10 @@ pub fn looks_like_token(t: &str) -> bool {
     t.len() >= 50 && t.split('.').count() == 3 && t.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
-/// Opens Discord's own page for adding the bot: see channels, send messages, read history.
+/// Opens Discord's own page for adding the bot: see channels, send messages, attach files (the
+/// pictures), read history.
 pub fn invite(app_id: &str) -> String {
-    format!("https://discord.com/oauth2/authorize?client_id={app_id}&scope=bot%20applications.commands&permissions=68608")
+    format!("https://discord.com/oauth2/authorize?client_id={app_id}&scope=bot%20applications.commands&permissions=101376")
 }
 
 fn rows(buttons: &[(String, String)]) -> Value {
@@ -125,6 +131,39 @@ fn say(e: &Engine, token: &str, channel: &str, r: &Reply) {
     }
 }
 
+fn upload(e: &Engine, cfg: &Config, p: &Picture, caption: &str) -> Result<Value, Fail> {
+    let about = json!({"content": caption, "allowed_mentions": {"parse": []}});
+    let (kind, body) = picture::form(&[("payload_json", about.to_string())], "files[0]", &p.bytes);
+    let req = match cfg.dc_mode {
+        DiscordMode::Webhook => e.http.post(format!("{}?wait=true", cfg.dc_webhook)),
+        DiscordMode::Bot => {
+            let ch = cfg.dc_channel.as_deref().unwrap_or_default();
+            e.http.post(format!("{}/channels/{ch}/messages", e.ends.discord)).header("Authorization", format!("Bot {}", cfg.dc_token))
+        }
+    };
+    let req = req.header("User-Agent", AGENT).header("Content-Type", kind);
+    read(req.config().timeout_global(Some(Duration::from_secs(180))).build().send(&body[..]))
+}
+
+/// One picture, by bot or by webhook.
+pub fn send_picture(e: &Engine, cfg: &Config, p: &Picture, caption: &str, small: bool) -> Sent {
+    let mut sent = if small { upload(e, cfg, &p.lighter(), caption) } else { upload(e, cfg, p, caption) };
+    if !small && matches!(sent, Err(Fail { code: 400 | 413, .. })) {
+        sent = upload(e, cfg, &p.lighter(), caption);
+    }
+    match sent {
+        Ok(_) => Sent::Done(String::new()),
+        Err(f) if f.code == 0 || f.code == 429 || f.code >= 500 => Sent::Later(f.wait),
+        Err(f) => Sent::Never(match f.code {
+            401 => "mã bot Discord không còn đúng".into(),
+            403 => "bot chưa có quyền Đính kèm tệp trong kênh này".into(),
+            404 => "kênh hoặc địa chỉ webhook không còn nữa".into(),
+            413 => "ảnh nặng quá mức Discord nhận".into(),
+            c => format!("Discord từ chối (mã {c})"),
+        }),
+    }
+}
+
 /// A reply as one or more messages, the buttons under the last.
 fn pages(r: &Reply) -> Vec<Value> {
     let mut out: Vec<Value> = text::parts(&r.text, 1900).into_iter().map(|p| json!({"content": p, "allowed_mentions": {"parse": []}})).collect();
@@ -139,7 +178,17 @@ fn offer_commands(e: &Engine, token: &str, app: &str) -> bool {
     let url = format!("{}/applications/{app}/commands", e.ends.discord);
     let have = call(e, "GET", &url, Some(token), &Value::Null).unwrap_or(Value::Null);
     for c in COMMANDS {
-        let takes: Vec<Value> = c.takes.iter().map(|(name, about, number)| json!({"type": if *number { 4 } else { 3 }, "name": name, "description": about, "required": true})).collect();
+        let takes: Vec<Value> = c
+            .takes
+            .iter()
+            .map(|t| {
+                let mut o = json!({"type": if t.kind == TakeKind::Number { 4 } else { 3 }, "name": t.name, "description": t.about, "required": t.required});
+                if t.kind == TakeKind::Project {
+                    o["autocomplete"] = json!(true);
+                }
+                o
+            })
+            .collect();
         let there = have.as_array().into_iter().flatten().any(|h| {
             h["name"] == c.name && h["description"] == c.about && h["options"].as_array().map_or(0, Vec::len) == takes.len()
         });
@@ -353,7 +402,7 @@ fn heard(e: &Arc<Engine>, token: &str, me: &str, d: &Value) {
                 e.save(&c);
             }
             e.changed();
-            say(e, token, channel, &"Đã ghép với AnySwiss trên máy của bạn. Từ giờ tôi chỉ nhắn vào kênh này khi có lỗi, có câu hỏi hoặc khi xong việc.".into());
+            say(e, token, channel, &"Đã ghép với C.A.S.A.K trên máy của bạn. Từ giờ tôi chỉ nhắn vào kênh này khi có lỗi, có câu hỏi hoặc khi xong việc.".into());
         }
         return;
     }
@@ -376,7 +425,21 @@ fn heard(e: &Arc<Engine>, token: &str, me: &str, d: &Value) {
     }
     if let Some(r) = e.on_text(Channel::Discord, words, replied, direct || named) {
         say(e, token, channel, &r);
+        if let Some(folder) = r.shoot {
+            e.want_pictures(Channel::Discord, &folder);
+        }
     }
+}
+
+/// While a project's name is being typed after a command: the known ones that fit.
+fn suggest(e: &Engine, d: &Value) -> Value {
+    let typed = d["data"]["options"].as_array().into_iter().flatten().find(|o| o["focused"].as_bool() == Some(true));
+    let typed = typed.and_then(|o| o["value"].as_str()).unwrap_or_default().trim().to_lowercase();
+    let c = e.lock();
+    // Discord takes 25 of at most 100 letters each.
+    let fit = c.projects.iter().map(|p| &p.name).filter(|n| n.chars().count() <= 100 && n.to_lowercase().contains(&typed));
+    let list: Vec<Value> = fit.take(25).map(|n| json!({"name": n, "value": n})).collect();
+    json!({"type": 8, "data": {"choices": list}})
 }
 
 fn tapped(e: &Arc<Engine>, token: &str, d: &Value) {
@@ -386,24 +449,35 @@ fn tapped(e: &Arc<Engine>, token: &str, d: &Value) {
     let (id, key) = (d["id"].as_str().unwrap_or_default(), d["token"].as_str().unwrap_or_default());
     // Discord wants an answer within three seconds, so acknowledge before doing the work.
     let slash = d["type"].as_u64() == Some(2);
-    let ack = if ok {
+    let typing = d["type"].as_u64() == Some(4);
+    let ack = if typing {
+        if ok { suggest(e, d) } else { json!({"type": 8, "data": {"choices": []}}) }
+    } else if ok {
         json!({"type": if slash { 5 } else { 6 }})
     } else {
         json!({"type": 4, "data": {"content": "Bot này không dành cho bạn.", "flags": 64}})
     };
     let _ = call(e, "POST", &format!("{}/interactions/{id}/{key}/callback", e.ends.discord), None, &ack);
-    if !ok {
+    if !ok || typing {
         return;
     }
     if !slash {
         let r = e.on_button(d["data"]["custom_id"].as_str().unwrap_or_default());
         say(e, token, channel, &r);
+        if let Some(folder) = r.shoot {
+            e.want_pictures(Channel::Discord, &folder);
+        }
         return;
     }
-    let mut typed = format!("/{}", d["data"]["name"].as_str().unwrap_or_default());
-    for o in d["data"]["options"].as_array().into_iter().flatten() {
-        let v = &o["value"];
-        typed += &format!(" {}", v.as_str().map_or_else(|| v.to_string(), str::to_owned));
+    let name = d["data"]["name"].as_str().unwrap_or_default();
+    let mut typed = format!("/{name}");
+    // In the command's own order, whatever order they were filled in.
+    let given = d["data"]["options"].as_array();
+    for take in COMMANDS.iter().filter(|c| c.name == name).flat_map(|c| c.takes) {
+        if let Some(o) = given.into_iter().flatten().find(|o| o["name"] == take.name) {
+            let v = &o["value"];
+            typed += &format!(" {}", v.as_str().map_or_else(|| v.to_string(), str::to_owned));
+        }
     }
     let r = e.on_text(Channel::Discord, &typed, None, true).unwrap_or_default();
     // The first message fills in "is thinking…"; the rest follow it.
@@ -414,6 +488,9 @@ fn tapped(e: &Arc<Engine>, token: &str, d: &Value) {
         } else {
             let _ = call(e, "POST", &format!("{}/channels/{channel}/messages", e.ends.discord), Some(token), &msg);
         }
+    }
+    if let Some(folder) = r.shoot {
+        e.want_pictures(Channel::Discord, &folder);
     }
 }
 

@@ -1,16 +1,16 @@
 [package]
-name = "anyswiss"
-version = "0.3.0"
+name = "casak"
+version = "0.5.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-description = "AnySwiss: chuyển lỗi, câu hỏi và tin đã xong của Craft Anything lên Telegram hoặc Discord"
+description = "C.A.S.A.K (Craft Anything Swiss Army Knife): chuyển lỗi, câu hỏi và tin đã xong của Craft Anything lên Telegram hoặc Discord"
 
 [lib]
-name = "bao_tin"
+name = "casak"
 path = "src/lib.rs"
 
 [[bin]]
-name = "AnySwiss"
+name = "casak"
 path = "src/main.rs"
 
 [dependencies]
@@ -26,7 +26,7 @@ webbrowser = "1.2.9"
 
 [target."cfg(windows)".dependencies]
 tray-icon = "0.29.0"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Threading"] }
 
 [target."cfg(windows)".dev-dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }

@@ -1,8 +1,9 @@
 //! Telegram: sends messages with buttons and listens for taps and replies.
 //! Request addresses contain the bot's key, so errors never repeat them.
 
-use crate::engine::{COMMANDS, Engine, Link, Reply, Sent};
+use crate::engine::{COMMANDS, Engine, Link, Reply, Sent, mark};
 use crate::model::{Channel, Config, Kind, Notice};
+use crate::picture::{self, Picture};
 use crate::text;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -15,7 +16,11 @@ enum Fail {
 
 fn call(e: &Engine, token: &str, method: &str, body: Value) -> Result<Value, Fail> {
     let url = format!("{}/bot{token}/{method}", e.ends.telegram);
-    let mut res = e.http.post(&url).send_json(&body).map_err(|_| Fail::Network)?;
+    read(e.http.post(&url).send_json(&body))
+}
+
+fn read(sent: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Value, Fail> {
+    let mut res = sent.map_err(|_| Fail::Network)?;
     let v: Value = res.body_mut().read_json().map_err(|_| Fail::Network)?;
     if v["ok"].as_bool() == Some(true) {
         return Ok(v["result"].clone());
@@ -58,6 +63,9 @@ pub fn buttons_for(n: &Notice, cfg: &Config) -> Vec<(String, String)> {
     if n.kind == Kind::Error && !n.test && cfg.allow_followup {
         return vec![("Thử lại".into(), format!("r:{}", n.id))];
     }
+    if n.kind == Kind::Done && !n.test {
+        return vec![("Xem ảnh".into(), format!("s:{}", mark(&n.folder)))];
+    }
     vec![]
 }
 
@@ -88,6 +96,40 @@ pub fn deliver(e: &Engine, cfg: &Config, n: &Notice, edit: Option<&str>) -> Sent
         Err(Fail::Api { code: 401 | 404, .. }) => Sent::Never("Mã bot Telegram không còn đúng.".into()),
         Err(Fail::Api { code: 403, .. }) => Sent::Never("Bot bị chặn hoặc đã rời cuộc trò chuyện.".into()),
         Err(Fail::Api { what, .. }) => Sent::Never(format!("Telegram từ chối: {}", text::clip(&what, 120))),
+    }
+}
+
+fn upload(e: &Engine, cfg: &Config, p: &Picture, caption: &str, as_file: bool) -> Result<Value, Fail> {
+    let (method, field) = if as_file { ("sendDocument", "document") } else { ("sendPhoto", "photo") };
+    let chat = cfg.tg_chat.unwrap_or_default().to_string();
+    let (kind, body) = picture::form(&[("chat_id", chat), ("caption", caption.to_owned())], field, &p.bytes);
+    let url = format!("{}/bot{}/{method}", e.ends.telegram, cfg.tg_token);
+    let req = e.http.post(&url).header("Content-Type", kind);
+    read(req.config().timeout_global(Some(Duration::from_secs(180))).build().send(&body[..]))
+}
+
+/// One picture. What Telegram won't take as a photo may still go as a file.
+pub fn send_picture(e: &Engine, cfg: &Config, p: &Picture, caption: &str, small: bool) -> Sent {
+    let first = if small { p.lighter() } else { p.clone() };
+    let mut sent = upload(e, cfg, &first, caption, !first.ordinary());
+    if let Err(Fail::Api { code: code @ (400 | 413), .. }) = sent {
+        let again = if code == 413 { p.lighter() } else { first };
+        sent = upload(e, cfg, &again, caption, true);
+    }
+    match sent {
+        Ok(_) => Sent::Done(String::new()),
+        Err(Fail::Network) => Sent::Later(0),
+        Err(Fail::Api { code, wait, .. }) if code == 429 || code >= 500 || code == 0 => Sent::Later(wait),
+        Err(Fail::Api { code: 401 | 404, .. }) => Sent::Never("mã bot Telegram không còn đúng".into()),
+        Err(Fail::Api { code: 403, .. }) => Sent::Never("bot bị chặn hoặc đã rời cuộc trò chuyện".into()),
+        Err(Fail::Api { what, .. }) => Sent::Never(format!("Telegram từ chối ({})", text::clip(&what, 120))),
+    }
+}
+
+fn answer(e: &Arc<Engine>, token: &str, chat: i64, r: Reply) {
+    say(e, token, chat, &r);
+    if let Some(folder) = r.shoot {
+        e.want_pictures(Channel::Telegram, &folder);
     }
 }
 
@@ -224,7 +266,7 @@ fn handle(e: &Arc<Engine>, token: &str, u: &Value) {
         let _ = call(e, token, "answerCallbackQuery", json!({"callback_query_id": cb["id"], "text": toast}));
         if ok {
             let r = e.on_button(cb["data"].as_str().unwrap_or_default());
-            say(e, token, chat.unwrap(), &r);
+            answer(e, token, chat.unwrap(), r);
         }
         return;
     }
@@ -243,7 +285,7 @@ fn handle(e: &Arc<Engine>, token: &str, u: &Value) {
                 e.save(&c);
             }
             e.changed();
-            say(e, token, chat, &"Đã ghép với AnySwiss trên máy của bạn. Từ giờ tôi chỉ nhắn khi có lỗi, có câu hỏi hoặc khi xong việc.".into());
+            say(e, token, chat, &"Đã ghép với C.A.S.A.K trên máy của bạn. Từ giờ tôi chỉ nhắn khi có lỗi, có câu hỏi hoặc khi xong việc.".into());
         }
         return;
     }
@@ -253,7 +295,7 @@ fn handle(e: &Arc<Engine>, token: &str, u: &Value) {
     let replied = m["reply_to_message"]["message_id"].as_i64().map(|i| i.to_string());
     let private = m["chat"]["type"].as_str() == Some("private");
     if let Some(r) = e.on_text(Channel::Telegram, words, replied.as_deref(), private) {
-        say(e, token, chat, &r);
+        answer(e, token, chat, r);
     }
 }
 

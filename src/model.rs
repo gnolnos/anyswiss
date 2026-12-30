@@ -16,10 +16,19 @@ pub enum Kind {
     Done,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
 pub enum Channel {
     Telegram,
     Discord,
+}
+
+impl Channel {
+    pub fn other(self) -> Self {
+        match self {
+            Channel::Telegram => Channel::Discord,
+            Channel::Discord => Channel::Telegram,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Default)]
@@ -51,6 +60,8 @@ pub struct Config {
     pub want_question: bool,
     pub want_done: bool,
     pub include_body: bool,
+    /// A finished build's pictures follow its message by themselves.
+    pub send_pictures: bool,
     pub allow_followup: bool,
     /// Permission requests may be decided from the paired chat.
     pub allow_approve: bool,
@@ -75,6 +86,7 @@ impl Default for Config {
             want_question: true,
             want_done: true,
             include_body: true,
+            send_pictures: true,
             allow_followup: false,
             allow_approve: false,
             muted: BTreeSet::new(),
@@ -91,6 +103,12 @@ impl Config {
         match self.dc_mode {
             DiscordMode::Webhook => !self.dc_webhook.is_empty(),
             DiscordMode::Bot => !self.dc_token.is_empty() && self.dc_channel.is_some(),
+        }
+    }
+    pub fn ready(&self, ch: Channel) -> bool {
+        match ch {
+            Channel::Telegram => self.tg_ready(),
+            Channel::Discord => self.dc_ready(),
         }
     }
     pub fn wants(&self, kind: Kind) -> bool {
@@ -171,6 +189,71 @@ pub struct Notice {
     pub tg: Delivery,
     #[serde(default)]
     pub dc: Delivery,
+    /// Pictures of the build went along.
+    #[serde(default)]
+    pub pictured: bool,
+    /// Other projects that failed the very same way at the very same time. One message tells
+    /// them all, instead of several identical ones.
+    #[serde(default)]
+    pub also: Vec<String>,
+}
+
+/// How many other projects one message may speak for.
+pub const ALSO_MOST: usize = 5;
+
+/// How long two identical failures still count as the same event.
+pub const ALSO_WINDOW_MS: i64 = 20 * 60_000;
+
+impl Notice {
+    /// Adds `project` to the message that already says the same thing, if there is one from the
+    /// last few minutes. Returns its id, or none when this failure deserves its own message.
+    /// Only errors with the very same words, never a question, never the test message.
+    pub fn merge_same_error(notices: &mut [Notice], project: &str, kind: Kind, body: &str, now: i64) -> Option<u64> {
+        if kind != Kind::Error || body.trim().is_empty() {
+            return None;
+        }
+        let twin = notices.iter_mut().rev().find(|n| {
+            !n.test
+                && n.kind == Kind::Error
+                && n.question.is_none()
+                && n.body == body
+                && n.project != project
+                && !n.also.iter().any(|p| p == project)
+                && n.also.len() < ALSO_MOST
+                && now - n.at_ms < ALSO_WINDOW_MS
+                && now >= n.at_ms
+        })?;
+        twin.also.push(project.to_owned());
+        let id = twin.id;
+        twin.tg.request_edit();
+        twin.dc.request_edit();
+        Some(id)
+    }
+}
+
+/// Pictures of a project's build that still have to reach one channel.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Shot {
+    pub ch: Channel,
+    pub folder: String,
+    /// The finished message they belong to; none when somebody asked for them.
+    pub notice: Option<u64>,
+    pub at_ms: i64,
+    /// How many of them arrived already.
+    pub sent: usize,
+    pub tries: u32,
+    pub next_ms: i64,
+    /// The other channel couldn't take them.
+    pub moved: bool,
+}
+
+impl Shot {
+    pub fn new(ch: Channel, folder: &str, notice: Option<u64>) -> Self {
+        Self { ch, folder: folder.to_owned(), notice, at_ms: now_ms(), sent: 0, tries: 0, next_ms: 0, moved: false }
+    }
+    pub fn same(&self, o: &Shot) -> bool {
+        (self.ch, &self.folder, self.notice) == (o.ch, &o.folder, o.notice)
+    }
 }
 
 impl Notice {
@@ -232,6 +315,7 @@ pub struct State {
     pub started: bool,
     pub projects: BTreeMap<String, Seen>,
     pub notices: Vec<Notice>,
+    pub shots: Vec<Shot>,
     pub next_id: u64,
     pub tg_offset: i64,
 }

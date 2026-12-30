@@ -63,6 +63,8 @@ pub struct Engine {
     pub ends: Endpoints,
     pub http: ureq::Agent,
     dir: Option<PathBuf>,
+    /// The pictures of the finished message being sent, shared by both channels.
+    pub(crate) kept: Mutex<Option<(u64, crate::picture::Album)>>,
     wake: Mutex<Option<Box<dyn Fn() + Send>>>,
     pub stop: AtomicBool,
     pub poll_every: Duration,
@@ -73,16 +75,18 @@ pub struct Engine {
 pub struct Reply {
     pub text: String,
     pub buttons: Vec<(String, String)>,
+    /// Pictures of this project's build follow in a moment; see `Engine::want_pictures`.
+    pub shoot: Option<String>,
 }
 
 impl From<&str> for Reply {
     fn from(s: &str) -> Self {
-        Reply { text: s.into(), buttons: vec![] }
+        Reply { text: s.into(), ..Default::default() }
     }
 }
 impl From<String> for Reply {
     fn from(text: String) -> Self {
-        Reply { text, buttons: vec![] }
+        Reply { text, ..Default::default() }
     }
 }
 
@@ -106,26 +110,62 @@ const HELP: &str = "Tôi chỉ nhắn khi một dự án Craft Anything xong, g�
 • /allow 12 hoặc /deny 12: cho phép hay không cho việc AI đang xin (nếu bạn đã bật).\n\
 • /status: xem các dự án đang thế nào.\n\
 • /ask: chọn dự án được dừng lại hỏi bạn thay vì tự quyết.\n\
-• /followup 15 Đổi nút sang xanh: giao việc tiếp cho dự án ở tin số 15 (nếu bạn đã bật).";
+• /followup 15 Đổi nút sang xanh: giao việc tiếp cho dự án ở tin số 15 (nếu bạn đã bật).\n\
+• Dự án xong thì ảnh bản dựng tự gửi theo. Muốn xem lại: /screenshot Tên dự án, hoặc nhắn “gửi ảnh”.\n\
+• /builder: đổi AI dựng cho từng dự án, hoặc cho tất cả.\n\
+• /model: đổi model của một AI. Gõ một phần tên cũng được, ví dụ /model sonnet.\n\
+• /effort: đổi độ suy nghĩ của AI.\n\n\
+Lệnh nào cần chọn thì cứ gửi không, tôi sẽ đưa nút để bấm.";
 
 /// What the chat offers when somebody types a slash.
 pub struct Command {
     pub name: &'static str,
     pub about: &'static str,
-    /// What goes after it: name, explanation, and whether it's a number.
-    pub takes: &'static [(&'static str, &'static str, bool)],
+    /// What goes after it, in this order.
+    pub takes: &'static [Take],
 }
 
-const NUMBER: (&str, &str, bool) = ("number", "Số của câu, ghi trong tin nhắn", true);
+pub struct Take {
+    pub name: &'static str,
+    pub about: &'static str,
+    pub kind: TakeKind,
+    pub required: bool,
+}
 
-pub const COMMANDS: [Command; 8] = [
+#[derive(Clone, Copy, PartialEq)]
+pub enum TakeKind {
+    Number,
+    Words,
+    /// A project's name; Discord offers the known ones while it's typed.
+    Project,
+}
+
+const fn must(name: &'static str, about: &'static str, kind: TakeKind) -> Take {
+    Take { name, about, kind, required: true }
+}
+const fn may(name: &'static str, about: &'static str, kind: TakeKind) -> Take {
+    Take { name, about, kind, required: false }
+}
+const NUMBER: Take = must("number", "Số của câu, ghi trong tin nhắn", TakeKind::Number);
+const PROJECT: Take = may("project", "Tên dự án; bỏ trống thì chọn bằng nút", TakeKind::Project);
+const AI: Take = may("ai", "Tên AI; bỏ trống thì chọn bằng nút", TakeKind::Words);
+
+pub const COMMANDS: [Command; 12] = [
     Command { name: "questions", about: "Đọc các câu đang chờ bạn trả lời", takes: &[] },
-    Command { name: "answer", about: "Trả lời một câu: số của câu, rồi câu trả lời", takes: &[NUMBER, ("reply", "Số lựa chọn, hoặc lời của bạn", false)] },
+    Command { name: "answer", about: "Trả lời một câu: số của câu, rồi câu trả lời", takes: &[NUMBER, must("reply", "Số lựa chọn, hoặc lời của bạn", TakeKind::Words)] },
     Command { name: "allow", about: "Cho phép việc AI đang xin, một lần này", takes: &[NUMBER] },
     Command { name: "deny", about: "Không cho việc AI đang xin", takes: &[NUMBER] },
     Command { name: "status", about: "Xem các dự án đang thế nào", takes: &[] },
+    Command { name: "screenshot", about: "Xem ảnh ứng dụng hoặc trang web đã dựng", takes: &[PROJECT] },
+    Command { name: "builder", about: "Đổi AI dựng cho một dự án hoặc cho tất cả", takes: &[PROJECT, AI] },
+    Command { name: "model", about: "Đổi model của một AI", takes: &[AI, may("model", "Tên model hoặc một phần tên", TakeKind::Words)] },
+    Command { name: "effort", about: "Đổi độ suy nghĩ của một AI", takes: &[AI, may("level", "low, medium, high, xhigh, max hoặc default", TakeKind::Words)] },
     Command { name: "ask", about: "Chọn dự án được dừng lại hỏi bạn", takes: &[] },
-    Command { name: "followup", about: "Giao việc tiếp cho một dự án", takes: &[("number", "Số ghi trong tin đã xong hoặc tin lỗi", true), ("work", "Việc cần làm", false)] },
+    Command {
+        name: "followup",
+        about: "Giao việc tiếp cho một dự án",
+        takes: &[must("number", "Số ghi trong tin đã xong hoặc tin lỗi", TakeKind::Number), must("work", "Việc cần làm", TakeKind::Words)],
+    },
     Command { name: "help", about: "Cách dùng", takes: &[] },
 ];
 
@@ -143,8 +183,8 @@ fn numbered(s: &str) -> Option<(u64, &str)> {
     Some((n.trim_start_matches('#').parse().ok()?, rest.trim()))
 }
 
-/// A short stand-in for a project's folder in a button.
-fn mark(folder: &str) -> u64 {
+/// A short stand-in for a project's folder, or another long name, in a button.
+pub fn mark(folder: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     folder.hash(&mut h);
@@ -182,6 +222,7 @@ impl Engine {
             ends,
             http,
             dir,
+            kept: Mutex::new(None),
             wake: Mutex::new(None),
             stop: AtomicBool::new(false),
             poll_every,
@@ -236,10 +277,12 @@ impl Engine {
     }
 
     pub fn start(self: &Arc<Self>) {
-        let jobs: [fn(&Arc<Engine>); 5] = [
+        let jobs: [fn(&Arc<Engine>); 7] = [
             Engine::watch_loop,
             |e| e.send_loop(Channel::Telegram),
             |e| e.send_loop(Channel::Discord),
+            |e| e.picture_loop(Channel::Telegram),
+            |e| e.picture_loop(Channel::Discord),
             telegram::listen,
             discord::listen,
         ];
@@ -354,11 +397,7 @@ impl Engine {
         let now = now_ms();
         let (notice, cfg) = {
             let c = self.lock();
-            let ready = match ch {
-                Channel::Telegram => c.cfg.tg_ready(),
-                Channel::Discord => c.cfg.dc_ready(),
-            };
-            if !ready {
+            if !c.cfg.ready(ch) {
                 return false;
             }
             let due = c.state.notices.iter().find(|n| match n.delivery(ch) {
@@ -417,13 +456,15 @@ impl Engine {
             at_ms: now_ms(),
             kind: Kind::Done,
             folder: String::new(),
-            project: "AnySwiss".into(),
+            project: "C.A.S.A.K".into(),
             body: "Đường dây đã thông. Từ giờ bạn chỉ nhận lỗi, câu hỏi và tin đã xong.".into(),
             question: None,
             outcome: None,
             test: true,
             tg,
             dc,
+            pictured: false,
+            also: Vec::new(),
         });
         self.save_state(&c);
     }
@@ -445,7 +486,7 @@ impl Engine {
                 return Err(if c.cfg.allow_approve {
                     "Tin không hiện hết được việc AI xin, nên hãy quyết định trong Craft Anything trên máy tính.".into()
                 } else {
-                    "Duyệt từ xa đang tắt. Quyết định trong Craft Anything trên máy tính, hoặc bật trong AnySwiss, mục Tuỳ chọn.".into()
+                    "Duyệt từ xa đang tắt. Quyết định trong Craft Anything trên máy tính, hoặc bật trong C.A.S.A.K, mục Tuỳ chọn.".into()
                 });
             }
             let pair = (n.folder.clone(), q.id.clone());
@@ -540,6 +581,9 @@ impl Engine {
             if n.question.is_some() {
                 return Some(self.said(self.answer_words(n.id, words)));
             }
+            if let Some(r) = self.picture_words(words, Some(&n.folder)) {
+                return Some(r);
+            }
             if n.test {
                 return Some("Tôi nhận được rồi, hai chiều đều thông.".into());
             }
@@ -550,7 +594,8 @@ impl Engine {
         }
         let open: Vec<u64> = self.lock().state.notices.iter().filter(|n| n.answerable()).map(|n| n.id).collect();
         Some(match open.as_slice() {
-            [] => HELP.into(),
+            // With a question open, "gửi ảnh" may well be the answer to it.
+            [] => self.picture_words(words, None).unwrap_or_else(|| HELP.into()),
             [one] if !words.is_empty() => self.said(self.answer_words(*one, words)),
             [_] => HELP.into(),
             many => format!("Có {} câu đang chờ. Hãy trả lời thẳng vào đúng tin câu hỏi, hoặc gửi /questions rồi /answer kèm số của câu.", many.len()).into(),
@@ -562,6 +607,10 @@ impl Engine {
             "status" => self.status_text().into(),
             "questions" => self.questions(),
             "ask" => self.asking(),
+            "screenshot" => self.screenshot(rest),
+            "builder" => self.builder_command(rest),
+            "model" => self.model_command(rest),
+            "effort" => self.effort_command(rest),
             "allow" | "deny" => {
                 let Some((id, _)) = numbered(rest) else {
                     return format!("Gửi kèm số của việc xin phép, ví dụ /{name} 12. Gửi /questions để xem số.").into();
@@ -636,7 +685,7 @@ impl Engine {
             return s.into();
         }
         let buttons = if let [one] = open.as_slice() { telegram::buttons_for(one, &c.cfg) } else { vec![] };
-        Reply { text: out.join("\n\n"), buttons }
+        Reply { text: out.join("\n\n"), buttons, ..Default::default() }
     }
 
     /// Which projects stop to ask, with a button to change each.
@@ -655,7 +704,7 @@ impl Engine {
         }
         // Discord takes at most 15 of these.
         buttons.truncate(15);
-        Reply { text, buttons }
+        Reply { text, buttons, ..Default::default() }
     }
 
     fn said(&self, r: Result<String, String>) -> Reply {
@@ -677,6 +726,7 @@ impl Engine {
         Reply {
             text: format!("Giao việc này cho {}?\n\n“{}”\n\nAI sẽ bắt đầu làm và dùng lượt của bạn.", n.project, text::clip(words, 500)),
             buttons: vec![("Bắt đầu".into(), format!("go:{id}")), ("Thôi".into(), format!("no:{id}"))],
+            ..Default::default()
         }
     }
 
@@ -729,7 +779,7 @@ impl Engine {
                     None => "Tin này đã quá cũ.".into(),
                 }
             }
-            _ => "Tôi không hiểu nút này.".into(),
+            _ => self.choose_button(what, id, parts.next().unwrap_or("")).unwrap_or_else(|| "Tôi không hiểu nút này.".into()),
         }
     }
 
@@ -805,7 +855,7 @@ impl Core {
 
     fn may_start(&self, folder: &str) -> Result<(), String> {
         if !self.cfg.allow_followup {
-            return Err("Giao việc từ xa đang tắt. Bật trong AnySwiss, mục Tuỳ chọn, nếu bạn muốn dùng.".into());
+            return Err("Giao việc từ xa đang tắt. Bật trong C.A.S.A.K, mục Tuỳ chọn, nếu bạn muốn dùng.".into());
         }
         match self.projects.iter().find(|p| p.folder == folder) {
             None => Err("Không còn thấy dự án này trong Craft Anything.".into()),
@@ -825,10 +875,14 @@ impl Core {
         if repeat {
             return false;
         }
+        // Three projects that fail together for the same reason are one piece of news, not three.
+        if Notice::merge_same_error(&mut self.state.notices, &p.name, e.kind, &e.body, now).is_some() {
+            return true;
+        }
         let (tg, dc) = self.targets();
         let id = self.state.next_id;
         self.state.next_id += 1;
-        self.state.notices.push(Notice {
+        let n = Notice {
             id,
             at_ms: now,
             kind: e.kind,
@@ -840,7 +894,11 @@ impl Core {
             test: false,
             tg,
             dc,
-        });
+            pictured: false,
+            also: Vec::new(),
+        };
+        self.queue_done(&n);
+        self.state.notices.push(n);
         self.state.trim();
         true
     }

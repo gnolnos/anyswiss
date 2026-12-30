@@ -1,9 +1,9 @@
-//! AnySwiss as a plugin: what Craft Anything asks, and what reaches the phone.
+//! C.A.S.A.K as a plugin: what Craft Anything asks, and what reaches the phone.
 
-use bao_tin::craft::Cli;
-use bao_tin::engine::{Endpoints, Engine};
-use bao_tin::mcp::Server;
-use bao_tin::model::{Config, State};
+use casak::craft::Cli;
+use casak::engine::{Endpoints, Engine};
+use casak::mcp::Server;
+use casak::model::{Config, State};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;

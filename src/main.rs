@@ -5,9 +5,9 @@ mod look;
 mod system;
 mod ui;
 
-use bao_tin::craft::Cli;
-use bao_tin::engine::{Endpoints, Engine, Link};
-use bao_tin::model::{self, Config, State};
+use casak::craft::Cli;
+use casak::engine::{Endpoints, Engine, Link};
+use casak::model::{self, Config, State};
 use eframe::egui::{self, ViewportBuilder, ViewportCommand, WindowLevel};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -52,7 +52,7 @@ fn serve_plugin() {
     let file = model::data_dir().join("settings.json");
     let settings = move || -> Config { std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() };
     let engine = Engine::new(Config::default(), State::default(), Box::new(demo::Demo), Endpoints::default(), None, Duration::from_secs(5));
-    bao_tin::mcp::Server::new(&engine, settings).run(std::io::stdin().lock(), std::io::stdout().lock());
+    casak::mcp::Server::new(&engine, settings).run(std::io::stdin().lock(), std::io::stdout().lock());
 }
 
 fn main() -> eframe::Result {
@@ -96,7 +96,7 @@ fn main() -> eframe::Result {
     } else {
         if a.demo {
             let mut c = engine.lock();
-            let bot = || "bao_tin_cua_lan_bot".to_owned();
+            let bot = || "casak_cua_lan_bot".to_owned();
             let l = match a.link.as_str() {
                 "none" => Link::Off,
                 "pairing" => Link::Pairing(bot()),
@@ -114,7 +114,7 @@ fn main() -> eframe::Result {
 
     let icon = egui::IconData { rgba: look::icon(64, false), width: 64, height: 64 };
     let mut view = ViewportBuilder::default()
-        .with_title("AnySwiss")
+        .with_title("C.A.S.A.K")
         .with_inner_size(a.size.unwrap_or([1040.0, 720.0]))
         .with_min_inner_size([460.0, 420.0])
         .with_icon(icon);
@@ -147,7 +147,7 @@ fn main() -> eframe::Result {
     };
     let picture = a.screenshot.map(|file| ui::Shot { file, frames: 0 });
     eframe::run_native(
-        "anyswiss",
+        "casak",
         options,
         Box::new(move |cc| {
             match a.theme.as_str() {

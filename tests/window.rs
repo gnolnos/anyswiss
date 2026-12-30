@@ -23,7 +23,7 @@ unsafe extern "system" fn each(h: HWND, l: LPARAM) -> i32 {
         GetWindowThreadProcessId(h, &mut pid);
         GetWindowTextW(h, name.as_mut_ptr(), 64)
     };
-    if pid == look.pid && String::from_utf16_lossy(&name[..n as usize]) == "AnySwiss" {
+    if pid == look.pid && String::from_utf16_lossy(&name[..n as usize]) == "C.A.S.A.K" {
         look.found = h;
         return 0;
     }
@@ -65,7 +65,7 @@ impl Drop for Guard {
 #[ignore = "opens windows"]
 fn hides_and_comes_back() {
     let data = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("window-{}", std::process::id()));
-    let run = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_AnySwiss")).args(args).env("APPDATA", &data).spawn().unwrap();
+    let run = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_casak")).args(args).env("APPDATA", &data).spawn().unwrap();
 
     let mut a = Guard(run(&[]));
     wait("opens", || visible(&a.0));

@@ -1,5 +1,6 @@
 //! Talks to Craft Anything through its own command line. Nothing here reads or writes its files.
 
+use crate::picture::{self, Album};
 use crate::text;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -65,6 +66,30 @@ pub enum Answer {
     Allow(bool),
 }
 
+/// One AI that is switched on in Craft Anything.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ai {
+    pub name: String,
+    /// The model it was told to use; none means its own default.
+    pub model: Option<String>,
+}
+
+/// Every AI that is on, and the one chosen to build unless a project says otherwise.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ais {
+    pub list: Vec<Ai>,
+    pub builder: Option<String>,
+}
+
+/// Who builds one project.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Builder {
+    /// Chosen for this project; none follows the app's choice.
+    pub chosen: Option<String>,
+    /// Who the next build really goes to.
+    pub builds: Option<String>,
+}
+
 pub trait Craft: Send + Sync {
     fn projects(&self) -> Result<Vec<Project>, String>;
     /// The conversation from `from` to its end.
@@ -77,7 +102,39 @@ pub trait Craft: Send + Sync {
     fn follow_up(&self, folder: &str, text: Option<&str>) -> Result<(), String>;
     /// The person pointed at another place for Craft Anything (empty: look for it).
     fn moved(&self, _chosen: &str) {}
-    /// Whether AnySwiss is one of Craft Anything's plugins.
+    /// Pictures of what the project built.
+    fn album(&self, _folder: &str) -> Result<Album, String> {
+        Err(NO_PICTURE.into())
+    }
+    fn ais(&self) -> Result<Ais, String> {
+        Ok(Ais::default())
+    }
+    fn builder(&self, _folder: &str) -> Result<Builder, String> {
+        Ok(Builder::default())
+    }
+    /// `None`: follow the app's choice again.
+    fn set_builder(&self, _folder: &str, _ai: Option<&str>) -> Result<Builder, String> {
+        Err(NOT_HERE.into())
+    }
+    /// The app's own choice; `None`: automatic.
+    fn set_main_builder(&self, _ai: Option<&str>) -> Result<(), String> {
+        Err(NOT_HERE.into())
+    }
+    /// The models an AI can be told to use. "default" is its own choice.
+    fn models(&self, _ai: &str) -> Result<Vec<String>, String> {
+        Ok(vec![])
+    }
+    fn set_model(&self, _ai: &str, _model: &str) -> Result<(), String> {
+        Err(NOT_HERE.into())
+    }
+    /// How hard an AI thinks now, and the levels it knows.
+    fn effort(&self, _ai: &str) -> Result<(String, Vec<String>), String> {
+        Err(NOT_HERE.into())
+    }
+    fn set_effort(&self, _ai: &str, _level: &str) -> Result<(), String> {
+        Err(NOT_HERE.into())
+    }
+    /// Whether C.A.S.A.K is one of Craft Anything's plugins.
     fn plugin_on(&self) -> Result<bool, String> {
         Ok(false)
     }
@@ -86,7 +143,9 @@ pub trait Craft: Send + Sync {
     }
 }
 
-const PLUGIN: &str = "anyswiss";
+const PLUGIN: &str = "casak";
+pub const NO_PICTURE: &str = "Dự án này chưa có ảnh: Craft Anything chưa chụp ứng dụng này khi kiểm tra, và cũng chưa có trang web nào dựng xong.";
+const NOT_HERE: &str = "Không đổi được ở đây.";
 
 pub struct Cli {
     pub path: std::sync::Mutex<PathBuf>,
@@ -116,7 +175,7 @@ pub fn find_cli(chosen: &str) -> PathBuf {
     places.into_iter().find(|p| p.is_file()).unwrap_or_else(|| PathBuf::from(name))
 }
 
-fn quiet(cmd: &mut Command) -> &mut Command {
+pub fn quiet(cmd: &mut Command) -> &mut Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -144,7 +203,16 @@ impl Cli {
     }
 
     fn call_with(&self, tool: &str, flags: &[&str], args: Value) -> Result<Value, String> {
-        let mut child = quiet(Command::new(self.program()?).arg(tool).args(flags).args(["--json", &args.to_string()]))
+        let args = args.to_string();
+        let mut words = vec![tool];
+        words.extend(flags);
+        words.extend(["--json", &args]);
+        Ok(self.run(&words)?["result"].take())
+    }
+
+    /// One command, read to its end.
+    fn run(&self, words: &[&str]) -> Result<Value, String> {
+        let mut child = quiet(Command::new(self.program()?).args(words))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -183,7 +251,11 @@ impl Cli {
         if let Some(e) = v.get("error") {
             return Err(e["message"].as_str().unwrap_or("Craft Anything báo lỗi.").to_owned());
         }
-        Ok(v["result"].clone())
+        // `ai …` says it this way when it doesn't know the name.
+        if v["found"].as_bool() == Some(false) {
+            return Err("Craft Anything không có AI tên này.".into());
+        }
+        Ok(v)
     }
 }
 
@@ -208,6 +280,23 @@ fn said_on_stderr(stderr: &str, code: Option<i32>) -> String {
 
 fn s(v: &Value, key: &str) -> String {
     v[key].as_str().unwrap_or_default().to_owned()
+}
+
+/// The AIs in `settings_show`. A coding agent's `model` only repeats which program it is; what it
+/// was told to use is `cli_model`.
+pub fn parse_ais(v: &Value) -> Ais {
+    let ai = &v["settings"]["ai"];
+    let on = ai["backends"].as_array().into_iter().flatten().filter(|b| b["enabled"].as_bool() != Some(false));
+    let list = on.filter_map(|b| {
+        let model = if b["kind"] == "agent_cli" { &b["cli_model"] } else { &b["model"] };
+        Some(Ai { name: b["name"].as_str()?.to_owned(), model: model.as_str().filter(|m| !m.is_empty()).map(str::to_owned) })
+    });
+    Ais { list: list.collect(), builder: ai["roles"]["builder"].as_str().map(str::to_owned) }
+}
+
+fn parse_builder(v: &Value) -> Builder {
+    let name = |k: &str| v[k].as_str().map(str::to_owned);
+    Builder { chosen: name("builder"), builds: name("builds") }
 }
 
 pub fn parse_project(v: &Value) -> Option<Project> {
@@ -253,10 +342,64 @@ impl Craft for Cli {
         if !on {
             return self.call("plugins-remove", json!({"id": PLUGIN})).map(|_| ());
         }
-        let command = program.to_str().ok_or("Đường dẫn của AnySwiss có ký tự lạ.")?;
-        self.call("plugins-add", json!({"id": PLUGIN, "name": "AnySwiss", "command": command, "args": ["--mcp"], "replace": true}))?;
-        // Starts AnySwiss once so Craft Anything can read its tools; the person just asked for it.
+        let command = program.to_str().ok_or("Đường dẫn của C.A.S.A.K có ký tự lạ.")?;
+        self.call("plugins-add", json!({"id": PLUGIN, "name": "C.A.S.A.K", "command": command, "args": ["--mcp"], "replace": true}))?;
+        // Starts C.A.S.A.K once so Craft Anything can read its tools; the person just asked for it.
         self.call_with("plugins-refresh", &["--allow-run"], json!({"id": PLUGIN})).map(|_| ())
+    }
+
+    fn album(&self, folder: &str) -> Result<Album, String> {
+        let v = self.call("project-show", json!({"project": folder, "limit": 1}))?;
+        if let Some(a) = picture::from_checks(Path::new(folder), &v["checks"]) {
+            return Ok(a);
+        }
+        // No check photographed it. A website can still be opened and photographed now.
+        let site = self.call("project-preview", json!({"project": folder})).map_err(|_| NO_PICTURE)?;
+        let site = Path::new(site["site"].as_str().ok_or(NO_PICTURE)?).canonicalize().map_err(|_| NO_PICTURE)?;
+        if !Path::new(folder).canonicalize().is_ok_and(|root| site.starts_with(root)) {
+            return Err(NO_PICTURE.into());
+        }
+        picture::of_site(&site)
+    }
+
+    fn ais(&self) -> Result<Ais, String> {
+        self.call("settings-show", json!({})).map(|v| parse_ais(&v))
+    }
+
+    fn builder(&self, folder: &str) -> Result<Builder, String> {
+        self.call("project-builder-set", json!({"project": folder})).map(|v| parse_builder(&v))
+    }
+
+    fn set_builder(&self, folder: &str, ai: Option<&str>) -> Result<Builder, String> {
+        self.call("project-builder-set", json!({"project": folder, "builder": ai.unwrap_or("default")})).map(|v| parse_builder(&v))
+    }
+
+    fn set_main_builder(&self, ai: Option<&str>) -> Result<(), String> {
+        let mut words = vec!["ai", "builder", "--"];
+        words.extend(ai);
+        self.run(&words).map(|_| ())
+    }
+
+    fn models(&self, ai: &str) -> Result<Vec<String>, String> {
+        let v = self.run(&["ai", "model", "--", ai])?;
+        // Names, or for agents with a catalogue, `{id, name, thinking}`.
+        let id = |m: &Value| m.as_str().or(m["id"].as_str()).map(str::to_owned);
+        Ok(v["models"].as_array().into_iter().flatten().filter_map(id).collect())
+    }
+
+    fn set_model(&self, ai: &str, model: &str) -> Result<(), String> {
+        let done = if model == "default" { self.run(&["ai", "model", "--default", "--", ai]) } else { self.run(&["ai", "model", "--", ai, model]) };
+        done.map(|_| ())
+    }
+
+    fn effort(&self, ai: &str) -> Result<(String, Vec<String>), String> {
+        let v = self.run(&["ai", "effort", "--", ai])?;
+        let levels = v["levels"].as_array().into_iter().flatten().filter_map(|l| l.as_str().map(str::to_owned)).collect();
+        Ok((s(&v, "effort"), levels))
+    }
+
+    fn set_effort(&self, ai: &str, level: &str) -> Result<(), String> {
+        self.run(&["ai", "effort", "--", ai, level]).map(|_| ())
     }
 
     fn projects(&self) -> Result<Vec<Project>, String> {

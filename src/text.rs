@@ -53,7 +53,24 @@ pub fn plain(s: &str) -> String {
     text.trim().to_owned()
 }
 
+/// Sentences Craft Anything says in English that have already turned up in the person's chat.
+/// Compared by how they begin, so a changed tail still matches; anything unfamiliar is shown as
+/// it came, never guessed at.
+fn said_before(message: &str) -> Option<&'static str> {
+    let m = message.trim().trim_end_matches('.').to_lowercase();
+    if m.starts_with("this question is no longer waiting") {
+        return Some("Câu hỏi này không còn chờ nữa, nên lời bạn gửi không được dùng. Câu hỏi mới sẽ tới riêng.");
+    }
+    if m.starts_with("paused") {
+        return Some("Việc đang tạm dừng. Gửi một tin nhắn cho nó để chạy tiếp.");
+    }
+    None
+}
+
 pub fn friendly_error(message: &str, remedy: Option<&str>) -> String {
+    if let Some(vi) = said_before(message) {
+        return vi.to_owned();
+    }
     if let Some(at) = message.find("hit your ") {
         let rest = &message[at + 9..];
         if let Some(end) = rest.find("limit") {
@@ -241,7 +258,7 @@ pub fn parts(s: &str, max: usize) -> Vec<String> {
 
 pub fn heading(n: &Notice) -> (&'static str, String) {
     if n.test {
-        return ("🔔", "Tin thử từ AnySwiss".into());
+        return ("🔔", "Tin thử từ C.A.S.A.K".into());
     }
     match (n.kind, &n.question) {
         (Kind::Done, _) => ("✅", format!("Xong: {}", n.project)),
@@ -270,13 +287,16 @@ pub fn details(n: &Notice, cfg: &Config, two_way: bool, room: usize) -> String {
         let cut = body != n.body.trim() && n.open_question().is_some();
         parts.push(if cut { format!("{body}\n(Gửi /questions để đọc hết.)") } else { body });
     }
+    if !n.also.is_empty() {
+        parts.push(format!("Cùng lúc đó cũng y như vậy: {}.", n.also.join(", ")));
+    }
     parts.push(choices);
     let id = n.id;
     if let Some(o) = &n.outcome {
         parts.push(format!("➜ {o}"));
     } else if let Some(q) = &n.question {
         parts.push(match (two_way, q.approval) {
-            (false, _) => "Mở Craft Anything hoặc AnySwiss trên máy để trả lời.".into(),
+            (false, _) => "Mở Craft Anything hoặc C.A.S.A.K trên máy để trả lời.".into(),
             (true, true) if n.approvable(cfg) => format!("Bấm một nút, hoặc gửi /allow {id} để cho phép lần này, /deny {id} để không cho."),
             (true, true) => "Quyết định trong Craft Anything trên máy tính.".into(),
             (true, false) if q.choices.is_empty() => format!("Trả lời tin này, hoặc gửi /answer {id} rồi tới câu trả lời."),
@@ -297,6 +317,7 @@ pub fn html(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Delivery;
 
     #[test]
     fn markdown_goes_away() {
@@ -347,5 +368,50 @@ mod tests {
         assert!(!approval("publish", &"xoá x && ".repeat(500), "").1);
         assert!(!approval("publish", "", "").1);
         assert_eq!(visible("a\u{202E}b\u{200B}c"), "abc");
+    }
+
+    #[test]
+    fn a_sentence_craft_anything_has_said_before_is_said_in_vietnamese() {
+        let gone = "This question is no longer waiting. Keep your reply and answer a new request from the builder.";
+        assert!(friendly_error(gone, None).starts_with("Câu hỏi này không còn chờ nữa"));
+        assert!(friendly_error("Paused. Send a message to continue.", None).starts_with("Việc đang tạm dừng"));
+        // An unfamiliar sentence is not touched.
+        assert_eq!(friendly_error("Something new went wrong.", None), "Something new went wrong.");
+    }
+
+    #[test]
+    fn one_message_can_speak_for_the_projects_that_failed_together() {
+        let list = |bodies: &[(&str, &str)]| make(bodies);
+        let mut n = list(&[("D:\\a", "Dự án A")]);
+        assert_eq!(Notice::merge_same_error(&mut n, "Dự án B", Kind::Error, "Hết lượt dùng AI.", 1_000), Some(0));
+        assert_eq!(n[0].also, ["Dự án B"]);
+        // Twice from the same project adds nothing.
+        assert_eq!(Notice::merge_same_error(&mut n, "Dự án B", Kind::Error, "Hết lượt dùng AI.", 1_000), None);
+        assert_eq!(n[0].also.len(), 1);
+        // A different reason, a question, or an old failure gets its own message.
+        assert_eq!(Notice::merge_same_error(&mut n, "Dự án C", Kind::Error, "Khác.", 1_000), None);
+        assert_eq!(Notice::merge_same_error(&mut n, "Dự án C", Kind::Question, "Hết lượt dùng AI.", 1_000), None);
+        assert_eq!(Notice::merge_same_error(&mut n, "Dự án C", Kind::Error, "Hết lượt dùng AI.", 5_000_000), None);
+    }
+
+    fn make(body: &[(&str, &str)]) -> Vec<Notice> {
+        body.iter()
+            .enumerate()
+            .map(|(i, (folder, project))| Notice {
+                id: i as u64,
+                at_ms: 0,
+                kind: Kind::Error,
+                folder: (*folder).into(),
+                project: (*project).into(),
+                body: "Hết lượt dùng AI.".into(),
+                question: None,
+                outcome: None,
+                test: false,
+                tg: Delivery::Off,
+                dc: Delivery::Off,
+                pictured: false,
+                also: Vec::new(),
+            })
+            .collect()
     }
 }

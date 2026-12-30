@@ -1,8 +1,8 @@
 //! Asks the real services whether a made-up key is right. Run by hand:
 //! `cargo test --test services -- --ignored`
-use bao_tin::craft::Cli;
-use bao_tin::engine::{Endpoints, Engine, Link};
-use bao_tin::model::{Config, State};
+use casak::craft::Cli;
+use casak::engine::{Endpoints, Engine, Link};
+use casak::model::{Config, State};
 use std::time::{Duration, Instant};
 
 #[test]

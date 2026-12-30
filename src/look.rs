@@ -1,6 +1,6 @@
 //! Colours, fonts and the few hand-drawn pieces: signal flags and switches.
 
-use bao_tin::model::{Kind, Notice};
+use casak::model::{Kind, Notice};
 use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2, pos2, vec2};
 
 #[derive(Clone, Copy)]

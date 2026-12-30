@@ -1,7 +1,7 @@
 //! Made-up projects and messages for looking at the window (`--demo`). Nothing is read or sent.
 
-use bao_tin::craft::{Answer, Craft, Page, Project};
-use bao_tin::model::*;
+use casak::craft::{Answer, Craft, Page, Project};
+use casak::model::*;
 
 pub struct Demo;
 
@@ -50,13 +50,19 @@ pub fn state() -> State {
             test: false,
             tg,
             dc,
+            pictured: kind == Kind::Done,
+            also: Vec::new(),
         });
     };
     let ask = |id: &str, c: &[&str]| Some(Question { id: id.into(), approval: false, choices: c.iter().map(|s| s.to_string()).collect(), allow_text: true, whole: true });
     add(190, Kind::Question, "Album ảnh gia đình", "Sắp ảnh theo ngày chụp hay theo từng người?", ask("a", &["Ngày chụp", "Từng người"]), Some("Đã trả lời: Ngày chụp"), sent(), sent());
     add(95, Kind::Done, "Album ảnh gia đình", "Album đã mở được trên điện thoại, xem theo ngày và phóng to từng ảnh. Bạn thử thêm vài ảnh mới xem sao.\n\nKiểm tra: 2 đạt.", None, None, sent(), sent());
     add(34, Kind::Error, "Trò chơi xếp hình cho bé tập đếm", "Hết lượt dùng AI (giới hạn 5 giờ), nên việc dừng lại. Có lại lượt lúc 6:40pm.", None, None, sent(), Delivery::Failed { why: "Bot chưa được phép nhắn trong kênh này.".into() });
-    add(12, Kind::Question, "Sổ thu chi", &bao_tin::text::approval("publish", "Đưa bản mới của trang lên mạng", "").0, Some(Question { id: "p".into(), approval: true, choices: vec![], allow_text: false, whole: true }), None, sent(), sent());
+    add(12, Kind::Question, "Sổ thu chi", &casak::text::approval("publish", "Đưa bản mới của trang lên mạng", "").0, Some(Question { id: "p".into(), approval: true, choices: vec![], allow_text: false, whole: true }), None, sent(), sent());
     add(2, Kind::Question, "Trang đặt bàn", "Khách đặt bàn xong thì báo cho quán bằng cách nào?", ask("b", &["Gửi email", "Nhắn Zalo", "Chỉ hiện trong trang quản lý"]), None, sent(), Delivery::Waiting { tries: 2, next_ms: i64::MAX });
+    // Two more projects stopped for the same reason at the same time: one message speaks for all.
+    for n in s.notices.iter_mut().filter(|n| n.kind == Kind::Error) {
+        n.also = vec!["Album ảnh gia đình".into(), "Sổ thu chi".into()];
+    }
     s
 }

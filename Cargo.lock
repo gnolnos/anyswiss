@@ -165,23 +165,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "anyswiss"
-version = "0.3.0"
-dependencies = [
- "base64",
- "chrono",
- "eframe",
- "image",
- "serde",
- "serde_json",
- "tray-icon",
- "tungstenite",
- "ureq",
- "webbrowser",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "arboard"
 version = "3.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -605,6 +588,23 @@ dependencies = [
  "rustix 1.1.7",
  "wayland-backend",
  "wayland-client",
+]
+
+[[package]]
+name = "casak"
+version = "0.5.0"
+dependencies = [
+ "base64",
+ "chrono",
+ "eframe",
+ "image",
+ "serde",
+ "serde_json",
+ "tray-icon",
+ "tungstenite",
+ "ureq",
+ "webbrowser",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
