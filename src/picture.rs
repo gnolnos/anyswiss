@@ -371,12 +371,19 @@ impl Browser {
         self.ask("Emulation.setDeviceMetricsOverride", json!({"width": w, "height": h, "deviceScaleFactor": if phone { 2 } else { 1 }, "mobile": phone}))?;
         self.ask("Page.navigate", json!({"url": url}))?;
         let start = Instant::now();
+        let mut loaded = false;
         while start.elapsed() < Duration::from_secs(15) {
             let now = self.ask("Runtime.evaluate", json!({"expression": "location.href != 'about:blank' && document.readyState"}));
             if now.is_some_and(|v| v["result"]["value"] == "complete") {
+                loaded = true;
                 break;
             }
             std::thread::sleep(Duration::from_millis(100));
+        }
+        if !loaded {
+            // A page that never says it has loaded is photographed blank or empty; a blank picture
+            // in the chat is worse than saying it couldn't be taken.
+            return None;
         }
         // Pages often finish drawing themselves just after they've loaded.
         std::thread::sleep(Duration::from_millis(1500));
@@ -628,6 +635,12 @@ mod tests {
     fn a_real_browser_photographs_a_site() {
         if browser().is_none() {
             eprintln!("no browser here; skipped");
+            return;
+        }
+        // A browser in a build machine's container can start and still paint nothing, so this test
+        // can only judge what a real desktop does. Cargo's CI runs this binary with CI set.
+        if std::env::var_os("CI").is_some() {
+            eprintln!("a build machine's browser may paint nothing; skipped");
             return;
         }
         let dir = Scratch::new().unwrap();
