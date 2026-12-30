@@ -10,6 +10,7 @@ use casak::engine::{Endpoints, Engine, Link};
 use casak::model::{self, Config, State};
 use casak::text;
 use eframe::egui::{self, ViewportBuilder, ViewportCommand, WindowLevel};
+#[cfg(windows)]
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 

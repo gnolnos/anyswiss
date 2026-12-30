@@ -67,6 +67,7 @@ pub fn setup(ctx: &egui::Context) {
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
     ]);
     let strong = read(&[
         &format!("{win}\\Fonts\\seguisb.ttf"),
@@ -74,6 +75,7 @@ pub fn setup(ctx: &egui::Context) {
         "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
     ]);
     let mut f = FontDefinitions::default();
     let rest = f.families[&FontFamily::Proportional].clone();

@@ -41,7 +41,9 @@ afternoon.
 
 ## How it behaves, honestly
 
-- **Windows only so far.** Built with Rust and egui, `cargo build`, one binary.
+- **Written on Windows.** Built with Rust and egui, `cargo build`, one binary. Installers for
+  macOS and Linux are built and opened by GitHub's machines; nobody has yet run them beside a real
+  Craft Anything there. Hiding by the clock and starting with the computer are Windows only.
 - **The window is Vietnamese.** Long is Vietnamese; the messages and the window are in his language.
   The code and the comments are in English.
 - **Two channels, one pairing.** Telegram or Discord, paired with the person who owns the machine,

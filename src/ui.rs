@@ -1,6 +1,7 @@
 //! The window: what was reported, which projects are watched, and the two connections.
 
 use crate::look::{self, Pal, bold, pal, primary, switch};
+#[cfg(windows)]
 use crate::system;
 use casak::craft::Answer;
 use casak::engine::{COMMANDS, Core, Engine, Link};
@@ -43,6 +44,7 @@ pub struct App {
     unlink_armed: Option<Channel>,
     replies: HashMap<u64, String>,
     reply_errors: Arc<std::sync::Mutex<HashMap<u64, String>>>,
+    #[cfg(windows)]
     startup: Arc<std::sync::Mutex<Option<bool>>>,
     plugin: Arc<std::sync::Mutex<Plugin>>,
 }
@@ -61,6 +63,7 @@ impl App {
         let ctx = cc.egui_ctx.clone();
         e.on_change(move || ctx.request_repaint());
         let cli_draft = e.lock().cfg.cli_path.clone();
+        #[cfg(windows)]
         let startup: Arc<std::sync::Mutex<Option<bool>>> = Default::default();
         #[cfg(windows)]
         {
@@ -103,6 +106,7 @@ impl App {
             unlink_armed: None,
             replies: HashMap::new(),
             reply_errors: Default::default(),
+            #[cfg(windows)]
             startup,
         }
     }

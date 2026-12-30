@@ -62,10 +62,18 @@ which model it runs, how hard it thinks, and a way to hand over more work from t
 - It uses Craft Anything's own command line and never changes its files; it only reads the pictures and
   the built website it was asked to show.
 
+## Getting it
+
+Ready-made files sit on the [Releases](https://github.com/gnolnos/casak/releases) page, built by
+GitHub from this tree: a Windows installer, a macOS disk image (Apple silicon and Intel), and a
+`.deb`, an `.rpm` and a `.tar.gz` for Linux. None of them is signed with a paid certificate, so
+Windows SmartScreen and macOS ask once before the first start.
+
 ## Running it
 
 Built with Rust and egui: `cargo build`, then `target/debug/casak`. The window is in Vietnamese.
-Tested on Windows only.
+Windows is where it was written and tried; the macOS and Linux files are built and opened on
+GitHub's machines, not yet beside a real Craft Anything there.
 
 For a picture of the window without taking focus: `casak --screenshot shots/now.png`.
 

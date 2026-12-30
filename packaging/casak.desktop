@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=C.A.S.A.K.
+Comment=Craft Anything news on Telegram or Discord
+Comment[vi]=Tin của Craft Anything trên Telegram hoặc Discord
+Exec=casak
+Icon=casak
+Terminal=false
+Categories=Utility;Development;
+StartupWMClass=casak
